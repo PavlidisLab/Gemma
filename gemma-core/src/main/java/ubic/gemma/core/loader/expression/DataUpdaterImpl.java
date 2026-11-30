@@ -267,25 +267,10 @@ public class DataUpdaterImpl implements DataUpdater {
 
         ExpressionDataDoubleMatrix log2cpmEEMatrix = new ExpressionDataDoubleMatrix( ee, log2cpmMatrix, log2cpmQt );
 
-        // important: replaceData takes care of the platform switch if necessary; call first. It also deletes old QTs, so from here we have to remake them.
-        RawDataPostprocessingException postprocessingFailure = null;
-        try {
-            this.replaceData( ee, targetArrayDesign, log2cpmEEMatrix );
-        } catch ( RawDataPostprocessingException e ) {
-            // the log2cpm data is stored and the old counts are gone; store the counts (and RPKM) before reporting it
-            postprocessingFailure = e;
-        }
-
-        // Re-thaw + re-snapshot the EE's QTs: replaceData ran in its own transaction
-        // and removed the old Counts/RPKM QTs from the DB, but the caller's detached
-        // ee still carries the pre-replace QT snapshot in its in-memory collection.
-        // Without a re-thaw, the reuse loops below would pin the new countqt/rpkmqt to
-        // the now-deleted QT instances (whose ids no longer resolve), and the duplicate-
-        // name guard in addRawDataVectors (DAO) would fail on the stale "Counts"/"RPKM"
-        // entries still glued to the in-memory collection. See the regression chased in
-        // DataUpdaterTest.testLoadRNASeqData second addCountData call (commit 7ab05158a8
-        // introduced the dup-name assertion that surfaces this).
-        ee = experimentService.thaw( ee );
+        // important: replaceVectors takes care of the platform switch if necessary; call first. It also deletes old QTs, so from here we have to remake them.
+        // Re-thaws: the caller's detached ee still carries the pre-replace QT snapshot, and the reuse loops below
+        // would pin the new countqt/rpkmqt to deleted QTs, tripping the duplicate-name guard in addRawDataVectors.
+        ee = this.replaceVectors( ee, targetArrayDesign, log2cpmEEMatrix );
         oldQts = ee.getQuantitationTypes();
 
         QuantitationType countqt = this.makeCountQt();
@@ -298,6 +283,16 @@ public class DataUpdaterImpl implements DataUpdater {
         ExpressionDataDoubleMatrix countEEMatrix = new ExpressionDataDoubleMatrix( ee, properCountMatrix, countqt );
 
         self.addData( ee, targetArrayDesign, countEEMatrix );
+
+        // post-process only now: redoing the differential expression analyses reads the counts
+        RawDataPostprocessingException postprocessingFailure = null;
+        ee = experimentService.thaw( ee );
+        try {
+            this.postprocess( ee, "replaced" );
+        } catch ( RawDataPostprocessingException e ) {
+            // the data is stored; finish storing the library sizes and RPKM before reporting it
+            postprocessingFailure = e;
+        }
 
         this.addTotalCountInformation( ee, countEEMatrix, sequencingMetadata );
 
@@ -709,6 +704,20 @@ public class DataUpdaterImpl implements DataUpdater {
     @Transactional(propagation = Propagation.NEVER)
     public void replaceData( ExpressionExperiment ee, ArrayDesign targetPlatform,
             ExpressionDataDoubleMatrix data ) {
+        ee = this.replaceVectors( ee, targetPlatform, data );
+        this.postprocess( ee, "replaced" );
+
+        assert ee.getNumberOfDataVectors() != null;
+    }
+
+    /**
+     * Same as {@link #replaceData(ExpressionExperiment, ArrayDesign, ExpressionDataDoubleMatrix)}, without the
+     * post-processing.
+     *
+     * @return the experiment, re-thawed
+     */
+    private ExpressionExperiment replaceVectors( ExpressionExperiment ee, ArrayDesign targetPlatform,
+            ExpressionDataDoubleMatrix data ) {
 
         Collection<ArrayDesign> ads = experimentService.getArrayDesignsUsed( ee );
         if ( ads.size() > 1 ) {
@@ -764,10 +773,7 @@ public class DataUpdaterImpl implements DataUpdater {
         // dealWithMissingSamples. A merge() would walk those snapshots and trip
         // EntityNotFoundException: BioAssay#N (see Phase 2 Step 7 commit 27d09617b5 which
         // identified this as the remaining residual after the per-call-site re-resolves).
-        ee = experimentService.thaw( ee );
-        this.postprocess( ee, "replaced" );
-
-        assert ee.getNumberOfDataVectors() != null;
+        return experimentService.thaw( ee );
     }
 
     /**

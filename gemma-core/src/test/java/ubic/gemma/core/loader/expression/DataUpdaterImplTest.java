@@ -2,6 +2,7 @@ package ubic.gemma.core.loader.expression;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
 import ubic.gemma.core.analysis.preprocess.PreprocessingException;
 import ubic.gemma.core.analysis.preprocess.PreprocessorService;
@@ -133,6 +134,19 @@ public class DataUpdaterImplTest {
         verify( self ).addData( same( ee ), same( platform ), argThat( ( ExpressionDataDoubleMatrix m ) ->
                 m.getQuantitationTypes().iterator().next().getType() == StandardQuantitationType.COUNT ) );
         verify( bioAssayService, times( 3 ) ).update( any( BioAssay.class ) );
+    }
+
+    /**
+     * Post-processing redoes the differential expression analyses, which read the counts.
+     */
+    @Test
+    public void testAddCountDataStoresTheCountsBeforePostprocessing() {
+        dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, Collections.emptyMap(), false );
+
+        InOrder order = inOrder( experimentService, self, preprocessorService );
+        order.verify( experimentService ).replaceAllRawDataVectors( same( ee ), anyCollection() );
+        order.verify( self ).addData( same( ee ), same( platform ), any() );
+        order.verify( preprocessorService ).process( ee );
     }
 
     @Test
