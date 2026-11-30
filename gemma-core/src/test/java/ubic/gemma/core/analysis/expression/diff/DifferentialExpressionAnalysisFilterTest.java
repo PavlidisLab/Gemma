@@ -12,6 +12,7 @@ import ubic.gemma.model.expression.designElement.CompositeSequence;
 import ubic.gemma.model.expression.experiment.ExpressionExperiment;
 import ubic.gemma.persistence.service.expression.bioAssayData.RandomExpressionDataMatrixUtils;
 
+import java.util.List;
 import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -171,6 +172,45 @@ public class DifferentialExpressionAnalysisFilterTest {
 
         assertThat( filterResult.getFinalSamples() ).hasSize( 8 );
         assertThat( filterResult.getFinalDesignElements() ).isEqualTo( 99 );
+    }
+
+    @Test
+    public void testExpressedDesignElementsAreExemptFromMinimumVariance() throws FilteringException {
+        RandomExpressionDataMatrixUtils.setSeed( 123L );
+        ArrayDesign ad = ArrayDesign.Factory.newInstance();
+        ad.setTechnologyType( TechnologyType.SEQUENCING );
+        for ( int i = 0; i < 100; i++ ) {
+            ad.getCompositeSequences().add( CompositeSequence.Factory.newInstance( "cs" + i ) );
+        }
+        ExpressionExperiment ee = ExpressionExperiment.Factory.newInstance();
+        for ( int i = 0; i < 8; i++ ) {
+            BioMaterial bm = BioMaterial.Factory.newInstance( "bm" + i );
+            BioAssay ba = BioAssay.Factory.newInstance( "ba" + i, ad, bm );
+            bm.getBioAssaysUsedIn().add( ba );
+            ee.getBioAssays().add( ba );
+        }
+        ExpressionDataDoubleMatrix dataMatrix = RandomExpressionDataMatrixUtils.randomLog2cpmMatrix( ee );
+        ExpressionDataDoubleMatrix counts = RandomExpressionDataMatrixUtils.randomCountMatrix( ee );
+        // the first ten design elements sit at the threshold, the rest just below it
+        List<CompositeSequence> expressed = dataMatrix.getDesignElements().subList( 0, 10 );
+        for ( CompositeSequence de : counts.getDesignElements() ) {
+            for ( int j = 0; j < counts.columns(); j++ ) {
+                counts.getMatrix().set( counts.getRowIndex( de ), j, expressed.contains( de ) ? 10.0 : 9.0 );
+            }
+        }
+
+        // no design element reaches this variance
+        DifferentialExpressionAnalysisConfig config = new DifferentialExpressionAnalysisConfig();
+        config.setMinimumVariance( 1e6 );
+        config.setRawCounts( counts );
+
+        DifferentialExpressionAnalysisFilterResult filterResult = new DifferentialExpressionAnalysisFilterResult();
+        ExpressionDataDoubleMatrix filtered = new DifferentialExpressionAnalysisFilter( config )
+                .filter( dataMatrix, filterResult );
+
+        assertThat( filtered.getDesignElements() ).containsExactlyElementsOf( expressed );
+        assertThat( filterResult.getDesignElementsAfterLowVariance() ).isEqualTo( 10 );
+        assertThat( new DifferentialExpressionAnalysisConfig( config ).getRawCounts() ).isSameAs( counts );
     }
 
     @Test

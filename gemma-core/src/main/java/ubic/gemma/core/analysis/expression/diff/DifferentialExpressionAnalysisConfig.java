@@ -19,6 +19,8 @@
 package ubic.gemma.core.analysis.expression.diff;
 
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 import org.springframework.util.Assert;
 import ubic.gemma.core.analysis.preprocess.filter.RepetitiveValuesFilter;
 import ubic.gemma.core.datastructure.matrix.ExpressionDataDoubleMatrix;
@@ -198,6 +200,18 @@ public class DifferentialExpressionAnalysisConfig {
     private Double minimumVariance = null;
 
     /**
+     * Raw counts of the experiment being analyzed, {@code null} if it has none. Used to exempt design elements that
+     * are expressed from the minimum variance filter. This is data rather than a setting: it is filled in for each
+     * experiment before the analysis runs.
+     *
+     * @see DifferentialExpressionAnalysisFilter#LOW_VARIANCE_EXEMPT_MEDIAN_COUNT
+     */
+    @Nullable
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ExpressionDataDoubleMatrix rawCounts = null;
+
+    /**
      * Whether to create archive files.
      */
     private boolean makeArchiveFile = true;
@@ -235,6 +249,7 @@ public class DifferentialExpressionAnalysisConfig {
         this.minimumNumberOfCellsPerSample = baseConfig.getMinimumNumberOfCellsPerSample();
         this.minimumNumberOfCellsPerGene = baseConfig.getMinimumNumberOfCellsPerGene();
         this.minimumVariance = baseConfig.getMinimumVariance();
+        this.rawCounts = baseConfig.getRawCounts();
     }
 
     /**

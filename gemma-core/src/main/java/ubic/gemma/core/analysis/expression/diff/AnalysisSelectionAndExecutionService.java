@@ -21,16 +21,23 @@ package ubic.gemma.core.analysis.expression.diff;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import ubic.gemma.core.analysis.service.ExpressionDataMatrixService;
 import ubic.gemma.core.datastructure.matrix.ExpressionDataDoubleMatrix;
 import ubic.gemma.model.analysis.expression.diff.DifferentialExpressionAnalysis;
+import ubic.gemma.model.common.quantitationtype.QuantitationType;
+import ubic.gemma.model.common.quantitationtype.QuantitationTypeUtils;
+import ubic.gemma.model.common.quantitationtype.ScaleType;
+import ubic.gemma.model.expression.bioAssayData.RawExpressionDataVector;
 import ubic.gemma.model.expression.experiment.ExpressionExperiment;
 import ubic.gemma.model.expression.experiment.ExpressionExperimentSubSet;
 import ubic.gemma.model.expression.experiment.FactorValue;
 import ubic.gemma.persistence.service.expression.experiment.ExpressionExperimentService;
 
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -61,6 +68,7 @@ class AnalysisSelectionAndExecutionService {
 
     public Collection<DifferentialExpressionAnalysis> analyze( ExpressionExperiment expressionExperiment,
             DifferentialExpressionAnalysisConfig config ) {
+        config.setRawCounts( loadRawCounts( expressionExperiment ) );
         // the samples that are not analyzed have to go before anything is decided from the sample set: the analysis
         // type, the baselines, whether a factor is complete and the degrees of freedom are all computed from it
         ExpressionDataDoubleMatrix dmatrix = DiffExAnalyzerUtils.dropSamplesNotAnalyzed( expressionDataMatrixService
@@ -90,6 +98,7 @@ class AnalysisSelectionAndExecutionService {
 
     public DifferentialExpressionAnalysis analyze( ExpressionExperimentSubSet subset,
             DifferentialExpressionAnalysisConfig config ) {
+        config.setRawCounts( loadRawCounts( subset.getSourceExperiment() ) );
         ExpressionDataDoubleMatrix dmatrix = DiffExAnalyzerUtils.dropSamplesNotAnalyzed( expressionDataMatrixService
                 .getProcessedExpressionDataMatrix( subset.getSourceExperiment(), true ) );
 
@@ -100,5 +109,35 @@ class AnalysisSelectionAndExecutionService {
         }
 
         return diffExAnalyzer.run( subset, dmatrix, config );
+    }
+
+    /**
+     * Load the raw counts of an experiment, used to decide which design elements are exempt from the minimum variance
+     * filter.
+     * <p>
+     * When there are several sets of linear-scale counts, the one named {@code Counts} is used.
+     *
+     * @return the counts, or {@code null} if there are none, or if it is unclear which set to use
+     */
+    @Nullable
+    private ExpressionDataDoubleMatrix loadRawCounts( ExpressionExperiment ee ) {
+        List<QuantitationType> countQts = expressionExperimentService.getQuantitationTypesByVectorType( ee )
+                .getOrDefault( RawExpressionDataVector.class, Collections.emptySet() ).stream()
+                .filter( qt -> QuantitationTypeUtils.isCount( qt ) && qt.getScale() == ScaleType.COUNT )
+                .collect( Collectors.toList() );
+        if ( countQts.size() > 1 ) {
+            countQts.removeIf( qt -> !"Counts".equalsIgnoreCase( qt.getName() ) );
+        }
+        if ( countQts.size() != 1 ) {
+            log.info( "No single set of raw counts for " + ee + "; the minimum variance filter applies to all design elements." );
+            return null;
+        }
+        QuantitationType countQt = countQts.iterator().next();
+        // a data matrix cannot be built from vectors on several dimensions, as for experiments on several platforms
+        if ( expressionExperimentService.getBioAssayDimensionsWithAssays( ee, countQt ).size() != 1 ) {
+            log.warn( "The raw counts of " + ee + " are not on a single set of samples; the minimum variance filter applies to all design elements." );
+            return null;
+        }
+        return expressionDataMatrixService.getRawExpressionDataMatrix( ee, countQt );
     }
 }

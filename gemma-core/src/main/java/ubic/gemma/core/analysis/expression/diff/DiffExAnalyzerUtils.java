@@ -570,6 +570,11 @@ public class DiffExAnalyzerUtils {
         if ( minimumVariance > 0 ) {
             writer.append( "# Minimum variance: " ).append( minimumVariance ).append( "\n" );
             writer.append( "# Design elements with variance across assays below this threshold will not be tested.\n" );
+            if ( config.getRawCounts() != null ) {
+                writer.append( "# Design elements with a median raw count of at least " )
+                        .append( String.valueOf( ( int ) DifferentialExpressionAnalysisFilter.LOW_VARIANCE_EXEMPT_MEDIAN_COUNT ) )
+                        .append( " are exempt from the minimum variance.\n" );
+            }
             writer.append( "\n" );
         }
 
