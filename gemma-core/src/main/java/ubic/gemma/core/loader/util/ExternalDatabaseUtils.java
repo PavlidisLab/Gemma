@@ -68,6 +68,10 @@ public class ExternalDatabaseUtils {
             return GeoUtils.getUri( accession, GeoSource.DIRECT, GeoFormat.HTML, GeoScope.SELF, GeoAmount.BRIEF );
         } else if ( ExternalDatabases.SRA.equalsIgnoreCase( databaseName ) ) {
             return SraUtils.getUri( accession );
+        } else if ( ExternalDatabases.BIOPROJECT.equalsIgnoreCase( databaseName ) ) {
+            return SraUtils.getBioProjectUri( accession );
+        } else if ( ExternalDatabases.BIOSAMPLE.equalsIgnoreCase( databaseName ) ) {
+            return SraUtils.getBioSampleUri( accession );
         } else if ( ExternalDatabases.ARRAY_EXPRESS.equalsIgnoreCase( databaseName ) ) {
             return ArrayExpressUtils.getUri( accession );
         } else if ( ExternalDatabases.CELLXGENE.equalsIgnoreCase( databaseName ) ) {

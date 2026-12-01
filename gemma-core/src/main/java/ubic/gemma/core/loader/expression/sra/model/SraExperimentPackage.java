@@ -16,6 +16,10 @@ public class SraExperimentPackage {
     private SraSubmission submission;
     @XmlElement(name = "Organization")
     private SraOrganization organization;
+    @XmlElement(name = "STUDY")
+    private SraStudy study;
+    @XmlElement(name = "SAMPLE")
+    private SraSample sample;
     @XmlElement(name = "RUN_SET")
     private List<SraRunSet> runSets;
 }

@@ -17,4 +17,10 @@ public class SimpleSampleMetadata implements Serializable {
     private Collection<SimpleCharacteristic> characteristics = new HashSet<>();
     @Nullable
     private SimpleDatabaseEntry accession;
+    @Nullable
+    private String libraryStrategy;
+    @Nullable
+    private String librarySelection;
+    @Nullable
+    private Boolean pairedReads;
 }

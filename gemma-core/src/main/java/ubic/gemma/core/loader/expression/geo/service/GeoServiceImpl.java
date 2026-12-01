@@ -51,6 +51,8 @@ import ubic.gemma.persistence.service.common.description.PublicationAssociationS
 import ubic.gemma.model.common.description.Characteristic;
 import ubic.gemma.model.common.description.CharacteristicUtils;
 import ubic.gemma.model.common.description.DatabaseEntry;
+import ubic.gemma.model.common.description.DatabaseType;
+import ubic.gemma.model.common.description.ExternalDatabase;
 import ubic.gemma.model.common.description.ExternalDatabases;
 import ubic.gemma.model.common.description.PublicationAssociation;
 import ubic.gemma.model.common.description.PublicationAssociationRole;
@@ -76,6 +78,9 @@ import ubic.gemma.persistence.service.genome.taxon.TaxonService;
 import org.springframework.lang.Nullable;
 import java.io.File;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static java.util.Objects.requireNonNull;
 
@@ -86,6 +91,8 @@ import static java.util.Objects.requireNonNull;
  */
 @Component
 public class GeoServiceImpl implements GeoService, InitializingBean {
+
+    private static final Pattern BIOPROJECT_ACCESSION = Pattern.compile( "PRJ(NA|EB|DB)\\d+" );
 
     static final Log log = LogFactory.getLog( GeoServiceImpl.class );
     @Autowired
@@ -356,6 +363,7 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
         this.matchToExistingPlatforms( geoConverter, series, c );
 
         this.checkForSupportedTaxa( series );
+        this.checkForExistingBioProject( series );
         this.checkSamplesAreNew( series );
 
         this.getSubSeriesInformation( series );
@@ -818,6 +826,20 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
                 String message = "There is already an expression experiment that matches " + entry.getAccession();
                 GeoServiceImpl.log.info( message );
                 throw new AlreadyExistsInSystemException( message, existing );
+            }
+        }
+    }
+
+    /**
+     * A study loaded from SRA is known by its BioProject, which GEO lists among the series relations.
+     */
+    private void checkForExistingBioProject( GeoSeries series ) {
+        for ( String value : series.getRelations().values().stream().flatMap( Collection::stream ).collect( Collectors.toList() ) ) {
+            Matcher m = BIOPROJECT_ACCESSION.matcher( value );
+            if ( m.find() ) {
+                DatabaseEntry entry = DatabaseEntry.Factory.newInstance( m.group(),
+                        ExternalDatabase.Factory.newInstance( ExternalDatabases.BIOPROJECT, DatabaseType.EXPRESSION ) );
+                this.checkForExisting( Collections.singleton( entry ) );
             }
         }
     }
