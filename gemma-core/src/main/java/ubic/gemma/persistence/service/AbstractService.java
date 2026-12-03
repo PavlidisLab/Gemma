@@ -277,9 +277,15 @@ public abstract class AbstractService<O extends Identifiable> implements BaseSer
             result.addAll( mainDao.load( ids ) );
         }
 
-        Map<O, Integer> ix;
+        // Index by ID rather than by entity: the input may be detached, and hashing an entity can touch an
+        // uninitialized association (DataVector.hashCode reads its experiment) and fail with no session.
+        Map<Object, Integer> ix;
         try {
-            ix = ListUtils.indexOfElements( entities instanceof List ? ( List<O> ) entities : new ArrayList<>( entities ) );
+            List<Object> keys = new ArrayList<>( entities.size() );
+            for ( O e : entities ) {
+                keys.add( orderKey( e ) );
+            }
+            ix = ListUtils.indexOfElements( keys );
         } catch ( RuntimeException e ) {
             log.warn( String.format( "Failed to create index of elements for a collection of %d %s; the resulting output will not be sorted.",
                     entities.size(), mainDao.getElementClass().getName() ), e );
@@ -287,8 +293,13 @@ public abstract class AbstractService<O extends Identifiable> implements BaseSer
         }
 
         // sort entries according to the input collection order
-        result.sort( Comparator.comparingInt( ix::get ) );
+        result.sort( Comparator.comparingInt( e -> ix.get( orderKey( e ) ) ) );
 
         return result;
+    }
+
+    private Object orderKey( O entity ) {
+        Long id = entity.getId();
+        return id != null ? id : entity;
     }
 }
