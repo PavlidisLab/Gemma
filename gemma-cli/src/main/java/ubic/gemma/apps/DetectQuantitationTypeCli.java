@@ -57,6 +57,10 @@ public class DetectQuantitationTypeCli extends ExpressionExperimentVectorsManipu
         if ( matrix != null ) {
             QuantitationType qt = inferQuantitationType( matrix );
             log.info( "Detected quantitation type: " + qt );
+            // one tab-separated line per quantitation type, to be grepped out of the log
+            log.info( String.format( "QT-CHECK\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", ee.getShortName(), quantitationType.getId(),
+                    quantitationType.getType(), qt.getType(), quantitationType.getScale(), qt.getScale(),
+                    quantitationType.getIsRatio(), qt.getIsRatio() ) );
         }
     }
 
