@@ -2887,6 +2887,7 @@ public class GeoConverterImpl implements GeoConverter {
             String description = quantitationTypeDescriptions.get( columnAccordingToSample );
             qt.setDescription( description );
             QuantitationTypeParameterGuesser.guessQuantitationTypeParameters( qt, quantitationType, description, exampleValue );
+            QuantitationTypeParameterGuesser.reconcileScaleWithData( qt, dataVectors.values() );
 
             int count = 0;
             int skipped = 0;
