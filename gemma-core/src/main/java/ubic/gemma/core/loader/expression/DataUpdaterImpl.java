@@ -78,6 +78,7 @@ import java.util.*;
 public class DataUpdaterImpl implements DataUpdater {
 
     private static final Log log = LogFactory.getLog( DataUpdaterImpl.class );
+    private static final int POSTPROCESS_MAX_ATTEMPTS = 3;
 
     /**
      * This bean, through its proxy, so that calls from one of its methods to an audited one record the event.
@@ -116,6 +117,9 @@ public class DataUpdaterImpl implements DataUpdater {
 
     @Autowired
     private PreprocessorService preprocessorService;
+
+    /** Base delay before retrying post-processing after a database lock failure; adjustable for tests. */
+    long postprocessRetryDelayMillis = 5000;
 
     @Autowired
     private QuantitationTypeService qtService;
@@ -1228,11 +1232,42 @@ public class DataUpdaterImpl implements DataUpdater {
      */
     private void postprocess( ExpressionExperiment ee, String rawDataChange ) {
         // several transactions
-        try {
-            preprocessorService.process( ee );
-        } catch ( RuntimeException e ) {
-            throw new RawDataPostprocessingException( ee, rawDataChange, e );
+        for ( int attempt = 1; ; attempt++ ) {
+            try {
+                preprocessorService.process( ee );
+                return;
+            } catch ( RuntimeException e ) {
+                if ( attempt < POSTPROCESS_MAX_ATTEMPTS && isLockFailure( e ) ) {
+                    long delay = postprocessRetryDelayMillis * attempt;
+                    log.warn( "Post-processing of " + ee + " hit a database lock failure (attempt " + attempt + " of "
+                            + POSTPROCESS_MAX_ATTEMPTS + "), retrying in " + delay + " ms: " + e.getMessage() );
+                    try {
+                        Thread.sleep( delay );
+                    } catch ( InterruptedException ie ) {
+                        Thread.currentThread().interrupt();
+                        throw new RawDataPostprocessingException( ee, rawDataChange, e );
+                    }
+                    continue;
+                }
+                throw new RawDataPostprocessingException( ee, rawDataChange, e );
+            }
         }
+    }
+
+    /**
+     * True if the exception or one of its causes is a deadlock or lock-wait failure reported by the database.
+     */
+    static boolean isLockFailure( Throwable e ) {
+        for ( Throwable t = e; t != null; t = t.getCause() ) {
+            if ( t instanceof org.springframework.dao.PessimisticLockingFailureException
+                    || t instanceof org.hibernate.exception.LockAcquisitionException ) {
+                return true;
+            }
+            if ( t.getCause() == t ) {
+                break;
+            }
+        }
+        return false;
     }
 
     //    /**

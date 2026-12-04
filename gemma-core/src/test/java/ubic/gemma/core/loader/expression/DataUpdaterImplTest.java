@@ -121,6 +121,38 @@ public class DataUpdaterImplTest {
     }
 
     @Test
+    public void testReplaceDataRetriesPostprocessingAfterADeadlock() {
+        dataUpdater.postprocessRetryDelayMillis = 0;
+        doThrow( new PreprocessingException( ee, "failed", new org.springframework.dao.CannotAcquireLockException( "Deadlock found" ) ) )
+                .doNothing().when( preprocessorService ).process( ee );
+
+        dataUpdater.replaceData( ee, platform, doubleQt( "test data" ), matrix( "gene1", "gene2" ) );
+
+        verify( preprocessorService, times( 2 ) ).process( ee );
+    }
+
+    @Test
+    public void testReplaceDataGivesUpOnPersistentDeadlocks() {
+        dataUpdater.postprocessRetryDelayMillis = 0;
+        doThrow( new PreprocessingException( ee, "failed", new org.springframework.dao.CannotAcquireLockException( "Deadlock found" ) ) )
+                .when( preprocessorService ).process( ee );
+
+        assertThatThrownBy( () -> dataUpdater.replaceData( ee, platform, doubleQt( "test data" ), matrix( "gene1", "gene2" ) ) )
+                .isInstanceOf( RawDataPostprocessingException.class );
+        verify( preprocessorService, times( 3 ) ).process( ee );
+    }
+
+    @Test
+    public void testReplaceDataDoesNotRetryOtherPostprocessingFailures() {
+        dataUpdater.postprocessRetryDelayMillis = 0;
+        doThrow( new PreprocessingException( ee, "PCA failed" ) ).when( preprocessorService ).process( ee );
+
+        assertThatThrownBy( () -> dataUpdater.replaceData( ee, platform, doubleQt( "test data" ), matrix( "gene1", "gene2" ) ) )
+                .isInstanceOf( RawDataPostprocessingException.class );
+        verify( preprocessorService, times( 1 ) ).process( ee );
+    }
+
+    @Test
     public void testAddCountDataStillStoresTheCountsWhenPostprocessingTheLog2cpmFails() {
         doThrow( new PreprocessingException( ee, "PCA failed" ) ).when( preprocessorService ).process( ee );
 
