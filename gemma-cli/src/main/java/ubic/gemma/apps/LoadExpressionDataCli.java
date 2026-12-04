@@ -27,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import ubic.gemma.cli.util.AbstractAuthenticatedCLI;
 import ubic.gemma.core.analysis.preprocess.PreprocessingException;
 import ubic.gemma.core.analysis.preprocess.PreprocessorService;
+import ubic.gemma.core.loader.expression.geo.GeoAssaySplitMode;
 import ubic.gemma.core.loader.expression.geo.service.GeoService;
 import ubic.gemma.model.common.description.DatabaseEntry;
 import ubic.gemma.model.common.description.ExternalDatabase;
@@ -43,6 +44,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Simple command line to load expression experiments, either singly or in batches defined on the command line or in a
@@ -71,6 +73,7 @@ public class LoadExpressionDataCli extends AbstractAuthenticatedCLI {
     private boolean allowSuperSeriesLoad = false;
     // Service Beans
     private boolean splitByPlatform = false;
+    private GeoAssaySplitMode assaySplitMode = GeoAssaySplitMode.AUTO;
     private boolean suppressPostProcessing = false;
     private boolean updateOnly = false;
     private String softFile = null;
@@ -112,6 +115,12 @@ public class LoadExpressionDataCli extends AbstractAuthenticatedCLI {
                 .desc( "Force data from each platform into a separate experiment" )
                 .build();
         options.addOption( splitByPlatformOption );
+
+        options.addOption( Option.builder( "assaySplit" ).hasArg().argName( "auto|force|off" )
+                .desc( "How a series with both bulk and single-cell samples is split into experiments by assay type. "
+                        + "'auto' (default) splits it, and refuses the series if a sample is single-cell only by keywords; "
+                        + "'force' splits it and accepts those samples as single-cell; 'off' never splits by assay type." )
+                .build() );
 
         Option forceOption = Option.builder( "force" ).desc( "Reload data set if it already exists in system" )
                 .longOpt( "force" ).build();
@@ -217,6 +226,14 @@ public class LoadExpressionDataCli extends AbstractAuthenticatedCLI {
         this.allowSubSeriesLoad = commandLine.hasOption( "allowsuper" );
         this.allowSuperSeriesLoad = commandLine.hasOption( "allowsuper" );
 
+        if ( commandLine.hasOption( "assaySplit" ) ) {
+            try {
+                this.assaySplitMode = GeoAssaySplitMode.valueOf( commandLine.getOptionValue( "assaySplit" ).toUpperCase( Locale.ROOT ) );
+            } catch ( IllegalArgumentException e ) {
+                throw new IllegalArgumentException( "-assaySplit must be one of auto, force or off." );
+            }
+        }
+
         if ( commandLine.hasOption( "splitByPlatform" ) ) {
             this.splitByPlatform = true;
             this.doMatching = false; // defensive
@@ -277,7 +294,7 @@ public class LoadExpressionDataCli extends AbstractAuthenticatedCLI {
 
             ees = ( Collection<ExpressionExperiment> ) geoService
                     .fetchAndLoad( accession, false, doMatching, this.splitByPlatform, this.allowSuperSeriesLoad,
-                            this.allowSubSeriesLoad );
+                            this.allowSubSeriesLoad, this.assaySplitMode );
 
             if ( !suppressPostProcessing ) {
                 this.postProcess( ees );

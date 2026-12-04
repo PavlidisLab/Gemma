@@ -1202,13 +1202,10 @@ public class GeoSingleCellDetector implements SingleCellDetector, ArchiveBasedSi
     }
 
     /**
-     * Check if a GEO sample is single-cell by looking up its metadata.
-     *
-     * @param hasSingleCellDataInSeries indicate if the series has single-cell data, this is used as a last resort to
-     *                                  determine if a given sample is single-cell, use {@link #hasSingleCellDataInSeries(GeoSeries)}
-     *                                  to compute and reuse this value.
+     * Check if a GEO sample declares itself single-cell through its library source and strategy, as opposed to being
+     * recognized from keywords or supplementary files by {@link #isSingleCell(GeoSample, boolean)}.
      */
-    public boolean isSingleCell( GeoSample sample, boolean hasSingleCellDataInSeries ) {
+    public boolean isSingleCellByLibrary( GeoSample sample ) {
         if ( Objects.equals( sample.getLibSource(), GeoLibrarySource.SINGLE_CELL_TRANSCRIPTOMIC )
                 && ( Objects.equals( sample.getLibStrategy(), GeoLibraryStrategy.RNA_SEQ )
                 || Objects.equals( sample.getLibStrategy(), GeoLibraryStrategy.SCRNA_SEQ )
@@ -1220,9 +1217,71 @@ public class GeoSingleCellDetector implements SingleCellDetector, ArchiveBasedSi
         // older datasets do not use the 'single cell transcriptomic' library source
 
         // I'm not sure these library strategies are used, but they are mentioned in https://www.ncbi.nlm.nih.gov/geo/info/validation.html
-        if ( Objects.equals( sample.getLibSource(), GeoLibrarySource.TRANSCRIPTOMIC ) &&
+        return Objects.equals( sample.getLibSource(), GeoLibrarySource.TRANSCRIPTOMIC ) &&
                 ( Objects.equals( sample.getLibStrategy(), GeoLibraryStrategy.SCRNA_SEQ )
-                        || Objects.equals( sample.getLibStrategy(), GeoLibraryStrategy.SNRNA_SEQ ) ) ) {
+                        || Objects.equals( sample.getLibStrategy(), GeoLibraryStrategy.SNRNA_SEQ ) );
+    }
+
+    /**
+     * What makes a sample look single-cell, strongest first.
+     */
+    public enum Evidence {
+        /**
+         * The sample's library source and strategy say so.
+         */
+        LIBRARY,
+        /**
+         * Keywords in the sample's own title or description.
+         */
+        TEXT,
+        /**
+         * Single-cell files in the sample's supplementary material.
+         */
+        FILES,
+        /**
+         * Keywords in the data processing or extraction protocol only. Those sections are often shared by every
+         * sample of a series, so they say little about one sample.
+         */
+        WEAK,
+        NONE
+    }
+
+    /**
+     * Find what, if anything, makes a sample look single-cell, without the series-level fallback of
+     * {@link #isSingleCell(GeoSample, boolean)}.
+     */
+    public Evidence getSingleCellEvidence( GeoSample sample ) {
+        if ( isSingleCellByLibrary( sample ) ) {
+            return Evidence.LIBRARY;
+        }
+        if ( !( Objects.equals( sample.getLibSource(), GeoLibrarySource.TRANSCRIPTOMIC )
+                && ( Objects.equals( sample.getLibStrategy(), GeoLibraryStrategy.RNA_SEQ )
+                || Objects.equals( sample.getLibStrategy(), GeoLibraryStrategy.OTHER ) ) ) ) {
+            return Evidence.NONE;
+        }
+        if ( Strings.CI.containsAny( sample.getTitle(), SINGLE_CELL_KEYWORDS )
+                || Strings.CI.containsAny( sample.getDescription(), SINGLE_CELL_KEYWORDS ) ) {
+            return Evidence.TEXT;
+        }
+        if ( mexDetector.hasSingleCellData( sample, false ) || loomDetector.hasSingleCellData( sample ) ) {
+            return Evidence.FILES;
+        }
+        if ( Strings.CI.containsAny( sample.getDataProcessing(), SINGLE_CELL_DATA_PROCESSING_KEYWORDS )
+                || sample.getChannels().stream().anyMatch( channel -> Strings.CI.containsAny( channel.getExtractProtocol(), SINGLE_CELL_KEYWORDS ) ) ) {
+            return Evidence.WEAK;
+        }
+        return Evidence.NONE;
+    }
+
+    /**
+     * Check if a GEO sample is single-cell by looking up its metadata.
+     *
+     * @param hasSingleCellDataInSeries indicate if the series has single-cell data, this is used as a last resort to
+     *                                  determine if a given sample is single-cell, use {@link #hasSingleCellDataInSeries(GeoSeries)}
+     *                                  to compute and reuse this value.
+     */
+    public boolean isSingleCell( GeoSample sample, boolean hasSingleCellDataInSeries ) {
+        if ( isSingleCellByLibrary( sample ) ) {
             return true;
         }
 

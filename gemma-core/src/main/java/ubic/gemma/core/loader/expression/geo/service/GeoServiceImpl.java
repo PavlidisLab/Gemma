@@ -35,6 +35,7 @@ import ubic.gemma.core.analysis.report.ExpressionExperimentReportService;
 import ubic.gemma.core.loader.entrez.pubmed.PubMedSearch;
 import ubic.gemma.core.loader.expression.geo.*;
 import ubic.gemma.core.loader.expression.geo.fetcher2.GeoFetcher;
+import ubic.gemma.core.loader.expression.geo.GeoAssaySplitMode;
 import ubic.gemma.core.loader.expression.geo.model.*;
 import ubic.gemma.core.loader.util.ftp.FTPClientFactory;
 import ubic.gemma.core.util.SimpleRetryPolicy;
@@ -255,6 +256,17 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
     @Nullable
     public Collection<?> fetchAndLoad( String geoAccession, boolean loadPlatformOnly, boolean doSampleMatching,
             boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport ) {
+        return self.fetchAndLoad( geoAccession, loadPlatformOnly, doSampleMatching, splitByPlatform, allowSuperSeriesImport,
+                allowSubSeriesImport, GeoAssaySplitMode.AUTO );
+    }
+
+    /** See the 6-arg overload for why this is {@code Propagation.NEVER} and routes through {@link #self}. */
+    @Override
+    @Transactional(propagation = Propagation.NEVER)
+    @Nullable
+    public Collection<?> fetchAndLoad( String geoAccession, boolean loadPlatformOnly, boolean doSampleMatching,
+            boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode ) {
 
         if ( expressionExperimentService.isBlackListed( geoAccession ) ) {
             throw new IllegalArgumentException( "Entity with accession " + geoAccession + " is blacklisted" );
@@ -285,7 +297,7 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
         }
         GeoServiceImpl.log.debug( "Generated GEO domain objects for " + geoAccession );
 
-        return self.convertAndPersist( parseResult, doSampleMatching, splitByPlatform, allowSuperSeriesImport, allowSubSeriesImport );
+        return self.convertAndPersist( parseResult, doSampleMatching, splitByPlatform, allowSuperSeriesImport, allowSubSeriesImport, assaySplitMode );
     }
 
     @Override
@@ -319,6 +331,16 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
     @Nullable
     public Collection<?> convertAndPersist( Collection<? extends GeoData> parseResult, boolean doSampleMatching,
             boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport ) {
+        return self.convertAndPersist( parseResult, doSampleMatching, splitByPlatform, allowSuperSeriesImport,
+                allowSubSeriesImport, GeoAssaySplitMode.AUTO );
+    }
+
+    @Override
+    @Transactional
+    @Nullable
+    public Collection<?> convertAndPersist( Collection<? extends GeoData> parseResult, boolean doSampleMatching,
+            boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode ) {
         /*
          * We do this to get a fresh instantiation of GeoConverter (prototype scope)
          */
@@ -370,10 +392,11 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
 
         geoConverter.clear();
         geoConverter.setSplitByPlatform( splitByPlatform );
+        geoConverter.setAssaySplitMode( assaySplitMode );
 
         Collection<ExpressionExperiment> result = geoConverter.convert( series );
 
-        this.check( result );
+        this.check( result, geoConverter.getAssaySplitAccessions() );
 
         this.getPubMedInfo( result );
 
@@ -791,18 +814,22 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
         return self.fetchAndLoad( accession, loadPlatformOnly, doSampleMatching, splitByPlatform );
     }
 
-    private void check( Collection<ExpressionExperiment> result ) {
+    /**
+     * @param assaySplitAccessions accessions of the experiments that are one assay type of a split series; they are
+     *                             loaded whatever their size so that no part of the series is lost
+     */
+    private void check( Collection<ExpressionExperiment> result, Collection<String> assaySplitAccessions ) {
         for ( ExpressionExperiment expressionExperiment : result ) {
-            this.check( expressionExperiment );
+            this.check( expressionExperiment, assaySplitAccessions.contains( expressionExperiment.getShortName() ) );
         }
     }
 
-    private void check( ExpressionExperiment ee ) {
+    private void check( ExpressionExperiment ee, boolean assaySplitPart ) {
         if ( ee.getBioAssays().isEmpty() ) {
             throw new IllegalStateException( "Experiment has no bioassays " + ee.getShortName() );
         }
 
-        if ( ee.getBioAssays().size() < minimumSampleCountToLoad ) {
+        if ( !assaySplitPart && ee.getBioAssays().size() < minimumSampleCountToLoad ) {
             throw new IllegalStateException( "Experiment has too few bioassays "
                     + ee.getShortName() + ", has " + ee.getBioAssays().size() + ", minimum is  " + minimumSampleCountToLoad );
         }

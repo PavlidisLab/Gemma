@@ -137,6 +137,7 @@ public class GeoConverterImpl implements GeoConverter {
 
     // configuration
     private boolean splitByPlatform = false;
+    private GeoAssaySplitMode assaySplitMode = GeoAssaySplitMode.AUTO;
     private boolean forceConvertElements = false;
 
     // commonly used external databases
@@ -148,10 +149,12 @@ public class GeoConverterImpl implements GeoConverter {
     private final Map<String, Taxon> taxonCommonNameMap = new HashMap<>();
     private final Map<String, Map<String, CompositeSequence>> platformDesignElementMap = new HashMap<>();
     private final Map<String, ArrayDesign> seenPlatforms = new HashMap<>();
+    private final Set<String> assaySplitAccessions = new HashSet<>();
 
     @Override
     public void clear() {
         seenPlatforms.clear();
+        assaySplitAccessions.clear();
         platformDesignElementMap.clear();
         taxonCommonNameMap.clear();
         taxonScientificNameMap.clear();
@@ -342,6 +345,16 @@ public class GeoConverterImpl implements GeoConverter {
     @Override
     public void setSplitByPlatform( boolean splitByPlatform ) {
         this.splitByPlatform = splitByPlatform;
+    }
+
+    @Override
+    public void setAssaySplitMode( GeoAssaySplitMode assaySplitMode ) {
+        this.assaySplitMode = assaySplitMode;
+    }
+
+    @Override
+    public Collection<String> getAssaySplitAccessions() {
+        return Collections.unmodifiableSet( assaySplitAccessions );
     }
 
     /**
@@ -669,26 +682,146 @@ public class GeoConverterImpl implements GeoConverter {
             }
         }
 
-        /*
-         * Basically copy over most of the information
-         */
-        platformSpecific.setContact( series.getContact() );
-        platformSpecific.setContributors( series.getContributors() );
-        platformSpecific.setGeoAccession( series.getGeoAccession() + "." + i );
-        platformSpecific.setKeyWords( series.getKeyWords() );
-        platformSpecific.setOverallDesign( series.getOverallDesign() );
-        platformSpecific.setPubmedIds( series.getPubmedIds() );
-        platformSpecific.setReplicates( series.getReplicates() );
-        platformSpecific.setSampleCorrespondence( series.getSampleCorrespondence() );
-        platformSpecific.setSummaries( series.getSummaries() );
-        platformSpecific.setTitle( makeTitle( series.getTitle(), platform.getGeoAccession() ) );
-        platformSpecific.setWebLinks( series.getWebLinks() );
-        platformSpecific.setValues( series.getValues() );
-        platformSpecific.getSeriesTypes().addAll( series.getSeriesTypes() );
+        this.copySeriesInformation( series, platformSpecific, series.getGeoAccession() + "." + i, makeTitle( series.getTitle(), platform.getGeoAccession() ) );
 
         ExpressionExperiment ee = this.convertSeriesSingle( platformSpecific, skipDataVectors );
         if ( ee != null ) converted.add( ee );
 
+    }
+
+    /**
+     * Copy the series-level information that a part of a split series keeps.
+     */
+    private void copySeriesInformation( GeoSeries series, GeoSeries part, String accession, String title ) {
+        part.setContact( series.getContact() );
+        part.setContributors( series.getContributors() );
+        part.setGeoAccession( accession );
+        part.setKeyWords( series.getKeyWords() );
+        part.setOverallDesign( series.getOverallDesign() );
+        part.setPubmedIds( series.getPubmedIds() );
+        part.setReplicates( series.getReplicates() );
+        part.setSampleCorrespondence( series.getSampleCorrespondence() );
+        part.setSummaries( series.getSummaries() );
+        part.setTitle( title );
+        part.setWebLinks( series.getWebLinks() );
+        part.setValues( series.getValues() );
+        part.getSeriesTypes().addAll( series.getSeriesTypes() );
+    }
+
+    enum AssayType {
+        BULK( "bulk RNA-seq" ),
+        SINGLE_CELL( "single-cell RNA-seq" );
+
+        private final String label;
+
+        AssayType( String label ) {
+            this.label = label;
+        }
+    }
+
+    /**
+     * Group the samples of a series that will be imported by assay type.
+     * <p>
+     * A series is mixed only if at least one sample's library source and strategy say it is single-cell. Such a
+     * sample is single-cell. A sample that does not say so is bulk when nothing about it suggests single-cell, or
+     * when its own title or description says "bulk". Otherwise the sample is uncertain:
+     * <ul>
+     * <li>its title, description or supplementary files suggest single-cell: a guess of single-cell, though nuclei
+     * sorted from tissue and sequenced in bulk match the keywords;</li>
+     * <li>its library is not RNA-seq (VDJ, antibody tags): a guess of single-cell;</li>
+     * <li>only the data processing or extraction protocol text suggests single-cell, or its title says spatial: a
+     * guess of bulk. Those sections are often shared by a series, and Visium is neither assay type.</li>
+     * </ul>
+     * In {@link GeoAssaySplitMode#AUTO} mode the import is refused when the series is mixed and has uncertain
+     * samples, rather than guessed. The series-level fallback of {@link GeoSingleCellDetector#isSingleCell(GeoSample, boolean)}
+     * is not used because it would call every sequencing sample of the series single-cell.
+     *
+     * @return the samples by assay type, or null if the series is not to be split: both types are not present, no sample declares itself single-cell, the
+     * split is off, or the series has GEO datasets
+     * @throws GeoAmbiguousAssayTypeException in {@link GeoAssaySplitMode#AUTO} mode, if the split is ambiguous
+     */
+    @Nullable
+    Map<AssayType, List<GeoSample>> splitSamplesByAssay( GeoSeries series ) {
+        if ( assaySplitMode == GeoAssaySplitMode.OFF || !series.getDataSets().isEmpty() ) {
+            return null;
+        }
+        Collection<GeoSample> samplesToSkip = new HashSet<>();
+        this.checkForDataToSkip( series, new HashSet<>(), samplesToSkip );
+        Map<AssayType, List<GeoSample>> byType = new EnumMap<>( AssayType.class );
+        List<String> uncertain = new ArrayList<>();
+        int declared = 0;
+        for ( GeoSample sample : series.getSamples() ) {
+            if ( samplesToSkip.contains( sample ) ) {
+                continue;
+            }
+            GeoSingleCellDetector.Evidence evidence = singleCellDetector.getSingleCellEvidence( sample );
+            AssayType type;
+            if ( evidence == GeoSingleCellDetector.Evidence.LIBRARY ) {
+                type = AssayType.SINGLE_CELL;
+                declared++;
+            } else if ( !isTranscriptomic( sample ) ) {
+                // a library that is not RNA-seq, such as VDJ or antibody tag: it goes with the single-cell samples
+                type = AssayType.SINGLE_CELL;
+                uncertain.add( describe( sample, evidence ) );
+            } else if ( saysBulk( sample ) ) {
+                type = AssayType.BULK;
+            } else if ( saysSpatial( sample ) || evidence == GeoSingleCellDetector.Evidence.WEAK ) {
+                type = AssayType.BULK;
+                uncertain.add( describe( sample, evidence ) );
+            } else if ( evidence == GeoSingleCellDetector.Evidence.NONE ) {
+                type = AssayType.BULK;
+            } else {
+                type = AssayType.SINGLE_CELL;
+                uncertain.add( describe( sample, evidence ) );
+            }
+            byType.computeIfAbsent( type, k -> new ArrayList<>() ).add( sample );
+        }
+        // without a sample that says it is single-cell, keywords alone do not make the series mixed
+        if ( byType.size() < 2 || declared == 0 ) {
+            return null;
+        }
+        if ( !uncertain.isEmpty() && assaySplitMode == GeoAssaySplitMode.AUTO ) {
+            throw new GeoAmbiguousAssayTypeException( String.format( "%s has bulk and single-cell samples, but the assay type of %d samples is a guess (%s). Check them and import with the assay split forced, or with it off.",
+                    series.getGeoAccession(), uncertain.size(),
+                    uncertain.stream().limit( 5 ).collect( Collectors.joining( "; " ) ) + ( uncertain.size() > 5 ? "; ..." : "" ) ) );
+        }
+        return byType;
+    }
+
+    private static boolean isTranscriptomic( GeoSample sample ) {
+        return GeoSampleType.RNA.equals( sample.getType() )
+                || Objects.equals( sample.getLibSource(), GeoLibrarySource.TRANSCRIPTOMIC )
+                || Objects.equals( sample.getLibSource(), GeoLibrarySource.SINGLE_CELL_TRANSCRIPTOMIC );
+    }
+
+    private static String describe( GeoSample sample, GeoSingleCellDetector.Evidence evidence ) {
+        return sample.getGeoAccession() + " \"" + sample.getTitle() + "\" lib source=" + sample.getLibSource()
+                + " strategy=" + sample.getLibStrategy() + " single-cell evidence=" + evidence;
+    }
+
+    /**
+     * Check if a sample says in its own title or description that it is bulk.
+     */
+    private static boolean saysBulk( GeoSample sample ) {
+        return Strings.CI.containsAny( sample.getTitle(), "bulk" ) || Strings.CI.containsAny( sample.getDescription(), "bulk" );
+    }
+
+    private static boolean saysSpatial( GeoSample sample ) {
+        return Strings.CI.containsAny( sample.getTitle(), "spatial", "visium" ) || Strings.CI.containsAny( sample.getDescription(), "spatial", "visium" );
+    }
+
+    /**
+     * Convert the samples of one assay type of a series as an experiment of their own.
+     */
+    private void convertByAssay( GeoSeries series, Collection<ExpressionExperiment> converted, List<GeoSample> samples, int i, AssayType type, boolean skipDataVectors ) {
+        GeoSeries part = new GeoSeries();
+        for ( GeoSample sample : samples ) {
+            part.addSample( sample );
+        }
+        this.copySeriesInformation( series, part, series.getGeoAccession() + "." + i, makeTitle( series.getTitle(), type.label ) );
+        assaySplitAccessions.add( part.getGeoAccession() );
+        ExpressionExperiment ee = this.convertSeriesSingle( part, skipDataVectors );
+        if ( ee != null ) converted.add( ee );
     }
 
     /**
@@ -1993,6 +2126,7 @@ public class GeoConverterImpl implements GeoConverter {
         Map<String, Collection<GeoData>> organismDatasetMap = this.getOrganismDatasetMap( series );
         Map<GeoPlatform, Collection<GeoData>> platformDatasetMap = this.getPlatformDatasetMap( series );
         Map<String, Collection<GeoSample>> organismSampleMap = this.getOrganismSampleMap( series );
+        Map<AssayType, List<GeoSample>> assaySamples;
         // get map of platform to dataset.
 
         if ( organismDatasetMap.size() > 1 ) {
@@ -2007,6 +2141,13 @@ public class GeoConverterImpl implements GeoConverter {
             int i = 1;
             for ( String organism : organismSampleMap.keySet() ) {
                 this.convertSpeciesSpecificSamples( series, converted, organismSampleMap, i, organism, skipDataVectors );
+                i++;
+            }
+        } else if ( ( assaySamples = this.splitSamplesByAssay( series ) ) != null ) {
+            GeoConverterImpl.log.warn( "**** Series with both bulk and single-cell samples. This series will be split into " + assaySamples.size() + " experiments by assay type. ****" );
+            int i = 1;
+            for ( Map.Entry<AssayType, List<GeoSample>> entry : assaySamples.entrySet() ) {
+                this.convertByAssay( series, converted, entry.getValue(), i, entry.getKey(), skipDataVectors );
                 i++;
             }
         } else if ( platformDatasetMap.size() > 1 && this.splitByPlatform ) {

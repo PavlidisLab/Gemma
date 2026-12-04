@@ -11,6 +11,7 @@ import ubic.gemma.cli.authentication.CLIAuthenticationManager;
 import ubic.gemma.cli.util.test.BaseCliTest5;
 import ubic.gemma.core.analysis.preprocess.PreprocessorService;
 import ubic.gemma.core.context.TestComponent;
+import ubic.gemma.core.loader.expression.geo.GeoAssaySplitMode;
 import ubic.gemma.core.loader.expression.geo.service.GeoService;
 import ubic.gemma.model.common.description.DatabaseEntry;
 import ubic.gemma.model.expression.arrayDesign.ArrayDesign;
@@ -96,7 +97,7 @@ public class LoadExpressionDataCliTest extends BaseCliTest5 {
         assertThat( cli ).withArguments( "-y", "-f", file.toString() ).succeeds();
 
         verify( geoService ).fetchAndLoad( "GSE1", true, true, false, true, true );
-        verify( geoService, never() ).fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean() );
+        verify( geoService, never() ).fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any( GeoAssaySplitMode.class ) );
     }
 
     /**
@@ -109,7 +110,7 @@ public class LoadExpressionDataCliTest extends BaseCliTest5 {
         existing.setId( 1L );
         existing.setShortName( "GSE1" );
         when( eeService.findByAccession( any( DatabaseEntry.class ) ) ).thenReturn( Collections.singletonList( existing ) );
-        when( geoService.fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean() ) )
+        when( geoService.fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any( GeoAssaySplitMode.class ) ) )
                 .thenThrow( new RuntimeException( "GEO is down" ) );
 
         assertThat( cli ).withArguments( "-e", "GSE1", "-force" )
