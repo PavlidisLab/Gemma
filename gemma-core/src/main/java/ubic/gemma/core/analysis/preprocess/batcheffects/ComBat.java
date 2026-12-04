@@ -535,6 +535,10 @@ class ComBat<R, C> {
 
         // Check if the experimental design is going to be usable.
         DesignMatrix nonBatchFactorDesign = new DesignMatrix( sampleInfoWithoutBatchFactor );
+        if ( nonBatchFactorDesign.getDoubleMatrix().columns() > nonBatchFactorDesign.getDoubleMatrix().rows() ) {
+            // more columns than samples cannot be of full rank (and the SVD used to compute the rank needs rows >= columns)
+            throw new ComBatException( "Non-batch factor part of the model matrix has more columns (" + nonBatchFactorDesign.getDoubleMatrix().columns() + ") than samples (" + nonBatchFactorDesign.getDoubleMatrix().rows() + "); batch correction cannot proceed" );
+        }
         int nonbatchrank = solver.rank( nonBatchFactorDesign.getDoubleMatrix() );
         if ( nonbatchrank < nonBatchFactorDesign.getDoubleMatrix().columns() ) {
             /*
@@ -547,6 +551,9 @@ class ComBat<R, C> {
         design = d.getDoubleMatrix();
 
         // guard against problems.
+        if ( design.columns() > design.rows() ) {
+            throw new ComBatException( "Model matrix has more columns (" + design.columns() + ") than samples (" + design.rows() + "); batch correction cannot proceed" );
+        }
         int ranka = solver.rank( design );
         if ( ranka < design.columns() ) {
             // if we get here, it probably means there is a confound between the batches and the other factors.

@@ -253,4 +253,26 @@ public class ComBatTest {
         assertEquals( 11.635157, finalResult.get( 7, 7 ), 0.01 );
         assertEquals( 12.930425, finalResult.get( 9, 7 ), 0.01 );
     }
+
+    /**
+     * More non-batch design columns than samples used to crash in the SVD that computes the rank ("Matrix must be
+     * rectangular"); it is a model that cannot be fitted, reported as a {@link ComBatException}.
+     */
+    @Test
+    public void testDesignWithMoreColumnsThanSamplesIsNotCorrectable() {
+        int n = 10;
+        StringMatrix<String, String> info = new StringMatrix<>( n, 7 );
+        java.util.List<String> rows = new java.util.ArrayList<>();
+        for ( int i = 0; i < n; i++ ) rows.add( "s" + i );
+        info.setRowNames( rows );
+        java.util.List<String> cols = java.util.Arrays.asList( "batch", "f1", "f2", "f3", "f4", "f5", "f6" );
+        info.setColumnNames( cols );
+        for ( int i = 0; i < n; i++ ) {
+            info.set( i, 0, i < 5 ? "b1" : "b2" );
+            for ( int j = 1; j < 7; j++ ) {
+                info.set( i, j, "v" + ( ( i + j ) % 3 ) + "_" + j ); // three levels per factor => 2 columns each, 12 in total
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertThrows( ComBatException.class, () -> new ComBat<>( info ) );
+    }
 }
