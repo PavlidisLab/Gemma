@@ -70,6 +70,11 @@ public class ProcessedDataComputeCLITest extends BaseCliTest5 {
         }
 
         @Bean
+        public ubic.gemma.persistence.service.common.quantitationtype.QuantitationTypeService quantitationTypeService() {
+            return mock();
+        }
+
+        @Bean
         public ExpressionExperimentSetService expressionExperimentSetService() {
             return mock();
         }
@@ -124,6 +129,12 @@ public class ProcessedDataComputeCLITest extends BaseCliTest5 {
 
     @Autowired
     private EntityLocator entityLocator;
+
+    @Autowired
+    private ubic.gemma.persistence.service.common.quantitationtype.QuantitationTypeService quantitationTypeService;
+
+    @Autowired
+    private AuditTrailService auditTrailService;
 
     private ExpressionExperiment ee;
 
@@ -189,6 +200,61 @@ public class ProcessedDataComputeCLITest extends BaseCliTest5 {
                 .withArguments( "-e", "GSE1", "-k", "0" )
                 .fails();
         verifyNoInteractions( preprocessorService );
+    }
+
+    private ubic.gemma.model.common.quantitationtype.QuantitationType qt( ubic.gemma.model.common.quantitationtype.ScaleType scale,
+            ubic.gemma.model.common.quantitationtype.StandardQuantitationType type ) {
+        ubic.gemma.model.common.quantitationtype.QuantitationType qt = new ubic.gemma.model.common.quantitationtype.QuantitationType();
+        qt.setId( 5L );
+        qt.setName( "VALUE" );
+        qt.setType( type );
+        qt.setScale( scale );
+        qt.setIsRatio( false );
+        return qt;
+    }
+
+    private ubic.gemma.core.analysis.preprocess.QuantitationTypeDetectionRelatedPreprocessingException mismatch(
+            ubic.gemma.model.common.quantitationtype.QuantitationType recorded, ubic.gemma.model.common.quantitationtype.QuantitationType inferred ) {
+        return new ubic.gemma.core.analysis.preprocess.QuantitationTypeDetectionRelatedPreprocessingException( ee,
+                new ubic.gemma.core.analysis.preprocess.detect.InferredQuantitationMismatchException( recorded, inferred, "scale differs" ) );
+    }
+
+    @Test
+    public void testFixScaleStoresTheInferredScaleAndProcessesAgain() {
+        ubic.gemma.model.common.quantitationtype.ScaleType LINEAR = ubic.gemma.model.common.quantitationtype.ScaleType.LINEAR;
+        ubic.gemma.model.common.quantitationtype.ScaleType LOG2 = ubic.gemma.model.common.quantitationtype.ScaleType.LOG2;
+        ubic.gemma.model.common.quantitationtype.StandardQuantitationType AMOUNT = ubic.gemma.model.common.quantitationtype.StandardQuantitationType.AMOUNT;
+        ubic.gemma.model.common.quantitationtype.QuantitationType stored = qt( LINEAR, AMOUNT );
+        when( quantitationTypeService.loadOrFail( 5L ) ).thenReturn( stored );
+        doThrow( mismatch( qt( LINEAR, AMOUNT ), qt( LOG2, AMOUNT ) ) ).doNothing()
+                .when( preprocessorService ).process( ee, false, false, 0 );
+        assertThat( cli ).withArguments( "-e", "GSE1", "-fixscale" ).succeeds();
+        org.junit.jupiter.api.Assertions.assertEquals( LOG2, stored.getScale() );
+        verify( quantitationTypeService ).update( stored );
+        verify( auditTrailService ).addUpdateEvent( eq( ee ), contains( "from LINEAR to LOG2" ) );
+        verify( preprocessorService, times( 2 ) ).process( ee, false, false, 0 );
+    }
+
+    @Test
+    public void testFixScaleLeavesOtherMismatchesAlone() {
+        ubic.gemma.model.common.quantitationtype.ScaleType LINEAR = ubic.gemma.model.common.quantitationtype.ScaleType.LINEAR;
+        ubic.gemma.model.common.quantitationtype.StandardQuantitationType AMOUNT = ubic.gemma.model.common.quantitationtype.StandardQuantitationType.AMOUNT;
+        // the data look like z-scores: the type differs, which is not a scale problem
+        doThrow( mismatch( qt( LINEAR, AMOUNT ), qt( LINEAR, ubic.gemma.model.common.quantitationtype.StandardQuantitationType.ZSCORE ) ) )
+                .when( preprocessorService ).process( ee, false, false, 0 );
+        assertThat( cli ).withArguments( "-e", "GSE1", "-fixscale" ).fails();
+        verify( quantitationTypeService, never() ).update( any( ubic.gemma.model.common.quantitationtype.QuantitationType.class ) );
+        verify( preprocessorService, times( 1 ) ).process( ee, false, false, 0 );
+    }
+
+    @Test
+    public void testScaleIsNotChangedWithoutFixScale() {
+        ubic.gemma.model.common.quantitationtype.ScaleType LINEAR = ubic.gemma.model.common.quantitationtype.ScaleType.LINEAR;
+        ubic.gemma.model.common.quantitationtype.ScaleType LOG2 = ubic.gemma.model.common.quantitationtype.ScaleType.LOG2;
+        ubic.gemma.model.common.quantitationtype.StandardQuantitationType AMOUNT = ubic.gemma.model.common.quantitationtype.StandardQuantitationType.AMOUNT;
+        doThrow( mismatch( qt( LINEAR, AMOUNT ), qt( LOG2, AMOUNT ) ) ).when( preprocessorService ).process( ee, false, false, 0 );
+        assertThat( cli ).withArguments( "-e", "GSE1" ).fails();
+        verify( quantitationTypeService, never() ).update( any( ubic.gemma.model.common.quantitationtype.QuantitationType.class ) );
     }
 
     private AuditEvent processedEventDaysAgo( int days ) {
