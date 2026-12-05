@@ -188,13 +188,20 @@ public class ProcessedDataComputeCLI extends ExpressionExperimentManipulatingCLI
         }
     }
 
+    /**
+     * The scales that {@code -fixscale} may store. A base the data cannot name (LOGBASEUNKNOWN) is never written.
+     */
+    private static boolean isLinearOrLog2( ScaleType scale ) {
+        return scale == ScaleType.LINEAR || scale == ScaleType.LOG2;
+    }
+
     private static boolean isLogOrLinear( ScaleType scale ) {
         return scale == ScaleType.LINEAR || scale == ScaleType.LOG2 || scale == ScaleType.LOGBASEUNKNOWN;
     }
 
     /**
      * Store the inferred scale on the quantitation type if that is the only disagreement: the recorded and the
-     * inferred scale are both LINEAR, LOG2 or LOGBASEUNKNOWN and the type and ratiometric flag agree.
+     * recorded scale is LINEAR, LOG2 or LOGBASEUNKNOWN, the inferred scale is LINEAR or LOG2, and the type and ratiometric flag agree.
      *
      * @return true if the quantitation type was updated
      */
@@ -206,7 +213,7 @@ public class ProcessedDataComputeCLI extends ExpressionExperimentManipulatingCLI
         QuantitationType qt = m.getQuantitationType();
         QuantitationType inferred = m.getInferredQuantitationType();
         if ( qt == null || qt.getId() == null || inferred == null || qt.getScale() == inferred.getScale()
-                || !isLogOrLinear( qt.getScale() ) || !isLogOrLinear( inferred.getScale() )
+                || !isLogOrLinear( qt.getScale() ) || !isLinearOrLog2( inferred.getScale() )
                 || qt.getType() != inferred.getType() || qt.getIsRatio() != inferred.getIsRatio() ) {
             return false;
         }

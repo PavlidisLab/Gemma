@@ -248,6 +248,17 @@ public class ProcessedDataComputeCLITest extends BaseCliTest5 {
     }
 
     @Test
+    public void testFixScaleNeverStoresAnUnknownLogBase() {
+        ubic.gemma.model.common.quantitationtype.ScaleType LINEAR = ubic.gemma.model.common.quantitationtype.ScaleType.LINEAR;
+        ubic.gemma.model.common.quantitationtype.StandardQuantitationType AMOUNT = ubic.gemma.model.common.quantitationtype.StandardQuantitationType.AMOUNT;
+        doThrow( mismatch( qt( LINEAR, AMOUNT ), qt( ubic.gemma.model.common.quantitationtype.ScaleType.LOGBASEUNKNOWN, AMOUNT ) ) )
+                .when( preprocessorService ).process( ee, false, false, 0 );
+        assertThat( cli ).withArguments( "-e", "GSE1", "-fixscale" ).fails();
+        verify( quantitationTypeService, never() ).update( any( ubic.gemma.model.common.quantitationtype.QuantitationType.class ) );
+        verify( preprocessorService, times( 1 ) ).process( ee, false, false, 0 );
+    }
+
+    @Test
     public void testScaleIsNotChangedWithoutFixScale() {
         ubic.gemma.model.common.quantitationtype.ScaleType LINEAR = ubic.gemma.model.common.quantitationtype.ScaleType.LINEAR;
         ubic.gemma.model.common.quantitationtype.ScaleType LOG2 = ubic.gemma.model.common.quantitationtype.ScaleType.LOG2;
