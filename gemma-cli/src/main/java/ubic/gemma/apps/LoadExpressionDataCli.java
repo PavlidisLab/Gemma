@@ -43,7 +43,9 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 
 /**
@@ -74,6 +76,7 @@ public class LoadExpressionDataCli extends AbstractAuthenticatedCLI {
     // Service Beans
     private boolean splitByPlatform = false;
     private GeoAssaySplitMode assaySplitMode = GeoAssaySplitMode.AUTO;
+    private final Set<String> additionalTaxa = new LinkedHashSet<>();
     private boolean suppressPostProcessing = false;
     private boolean updateOnly = false;
     private String softFile = null;
@@ -120,6 +123,12 @@ public class LoadExpressionDataCli extends AbstractAuthenticatedCLI {
                 .desc( "How a series with both bulk and single-cell samples is split into experiments by assay type. "
                         + "'auto' (default) splits it, and refuses the series if a sample is single-cell only by keywords; "
                         + "'force' splits it and accepts those samples as single-cell; 'off' never splits by assay type." )
+                .build() );
+
+        options.addOption( Option.builder( "allowTaxon" ).hasArg().argName( "scientific name" )
+                .desc( "Also load samples of this taxon, given as the scientific name (e.g. \"Macaca mulatta\"); "
+                        + "without it only human, mouse and rat samples are loaded and samples of any other taxon are skipped. "
+                        + "May be repeated or given as a comma-separated list." )
                 .build() );
 
         Option forceOption = Option.builder( "force" ).desc( "Reload data set if it already exists in system" )
@@ -226,6 +235,16 @@ public class LoadExpressionDataCli extends AbstractAuthenticatedCLI {
         this.allowSubSeriesLoad = commandLine.hasOption( "allowsuper" );
         this.allowSuperSeriesLoad = commandLine.hasOption( "allowsuper" );
 
+        if ( commandLine.hasOption( "allowTaxon" ) ) {
+            for ( String value : commandLine.getOptionValues( "allowTaxon" ) ) {
+                for ( String name : value.split( "," ) ) {
+                    if ( !name.trim().isEmpty() ) {
+                        this.additionalTaxa.add( name.trim() );
+                    }
+                }
+            }
+        }
+
         if ( commandLine.hasOption( "assaySplit" ) ) {
             try {
                 this.assaySplitMode = GeoAssaySplitMode.valueOf( commandLine.getOptionValue( "assaySplit" ).toUpperCase( Locale.ROOT ) );
@@ -294,7 +313,7 @@ public class LoadExpressionDataCli extends AbstractAuthenticatedCLI {
 
             ees = ( Collection<ExpressionExperiment> ) geoService
                     .fetchAndLoad( accession, false, doMatching, this.splitByPlatform, this.allowSuperSeriesLoad,
-                            this.allowSubSeriesLoad, this.assaySplitMode );
+                            this.allowSubSeriesLoad, this.assaySplitMode, this.additionalTaxa );
 
             if ( !suppressPostProcessing ) {
                 this.postProcess( ees );

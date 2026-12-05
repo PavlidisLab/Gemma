@@ -97,7 +97,7 @@ public class LoadExpressionDataCliTest extends BaseCliTest5 {
         assertThat( cli ).withArguments( "-y", "-f", file.toString() ).succeeds();
 
         verify( geoService ).fetchAndLoad( "GSE1", true, true, false, true, true );
-        verify( geoService, never() ).fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any( GeoAssaySplitMode.class ) );
+        verify( geoService, never() ).fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any( GeoAssaySplitMode.class ), anyCollection() );
     }
 
     /**
@@ -110,7 +110,7 @@ public class LoadExpressionDataCliTest extends BaseCliTest5 {
         existing.setId( 1L );
         existing.setShortName( "GSE1" );
         when( eeService.findByAccession( any( DatabaseEntry.class ) ) ).thenReturn( Collections.singletonList( existing ) );
-        when( geoService.fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any( GeoAssaySplitMode.class ) ) )
+        when( geoService.fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any( GeoAssaySplitMode.class ), anyCollection() ) )
                 .thenThrow( new RuntimeException( "GEO is down" ) );
 
         assertThat( cli ).withArguments( "-e", "GSE1", "-force" )
@@ -121,5 +121,16 @@ public class LoadExpressionDataCliTest extends BaseCliTest5 {
                 .contains( "the old data is gone" );
 
         verify( eeService ).remove( existing );
+    }
+
+    @Test
+    public void testAllowTaxonIsPassedToTheLoader() {
+        when( geoService.fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any( GeoAssaySplitMode.class ), anyCollection() ) )
+                .thenReturn( Collections.emptyList() );
+
+        assertThat( cli ).withArguments( "-e", "GSE1", "-nopost", "-allowTaxon", "Macaca mulatta,Pan troglodytes" ).succeeds();
+
+        verify( geoService ).fetchAndLoad( eq( "GSE1" ), eq( false ), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(),
+                any( GeoAssaySplitMode.class ), eq( new java.util.LinkedHashSet<>( java.util.Arrays.asList( "Macaca mulatta", "Pan troglodytes" ) ) ) );
     }
 }
