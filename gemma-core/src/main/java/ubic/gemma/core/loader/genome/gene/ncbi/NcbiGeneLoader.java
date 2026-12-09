@@ -41,6 +41,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -80,6 +83,9 @@ public class NcbiGeneLoader {
 
     @Nullable
     private Integer limit = null;
+    @Nullable
+    private Set<Integer> onlyNcbiIds = null;
+    private final Set<Integer> seenOnlyNcbiIds = ConcurrentHashMap.newKeySet();
     private boolean dryRun = false;
     @Nullable
     private TransactionTemplate transactionTemplate;
@@ -185,6 +191,14 @@ public class NcbiGeneLoader {
      */
     public void setLimit( @Nullable Integer limit ) {
         this.limit = limit;
+    }
+
+    /**
+     * Load only the genes with these NCBI gene IDs; every other gene in the files is skipped. Like a limit, this
+     * does not mark any taxon as having usable genes.
+     */
+    public void setOnlyNcbiIds( @Nullable Set<Integer> onlyNcbiIds ) {
+        this.onlyNcbiIds = onlyNcbiIds;
     }
 
     /**
@@ -331,6 +345,12 @@ public class NcbiGeneLoader {
             }
             if ( gene == null ) {
                 continue;
+            }
+            if ( onlyNcbiIds != null ) {
+                if ( !onlyNcbiIds.contains( gene.getNcbiGeneId() ) ) {
+                    continue;
+                }
+                seenOnlyNcbiIds.add( gene.getNcbiGeneId() );
             }
 
             try {
@@ -540,6 +560,16 @@ public class NcbiGeneLoader {
                 throw new RuntimeException( "Dry run: " + failedGeneCount + " of " + loadedGeneCount
                         + " genes failed to load; see the errors above." );
             }
+            return;
+        }
+
+        if ( onlyNcbiIds != null ) {
+            Set<Integer> missing = new TreeSet<>( onlyNcbiIds );
+            missing.removeAll( seenOnlyNcbiIds );
+            if ( !missing.isEmpty() ) {
+                log.warn( "These requested NCBI gene IDs were not in the NCBI files for the selected taxa: " + missing );
+            }
+            log.warn( "Only " + onlyNcbiIds.size() + " requested genes were loaded, so no taxon was marked as having usable genes." );
             return;
         }
 

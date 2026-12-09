@@ -132,6 +132,20 @@ class NcbiGeneLoaderTest {
     }
 
     @Test
+    void onlyTheRequestedGenesAreLoaded() {
+        when( geneWriteService.upsert( any(), anyBoolean(), any() ) ).thenAnswer( a -> a.getArgument( 0, Gene.class ) );
+        loader.setOnlyNcbiIds( new java.util.HashSet<>( java.util.Arrays.asList( 2, 999999999 ) ) );
+
+        assertTimeoutPreemptively( Duration.ofSeconds( 60 ), this::load );
+
+        org.mockito.ArgumentCaptor<Gene> loaded = org.mockito.ArgumentCaptor.forClass( Gene.class );
+        verify( geneWriteService, times( 1 ) ).upsert( loaded.capture(), anyBoolean(), any() );
+        assertThat( loaded.getValue().getNcbiGeneId() ).isEqualTo( 2 );
+        // a restricted run does not mark the taxon as having usable genes
+        verifyNoInteractions( taxonService );
+    }
+
+    @Test
     void aCompleteRunLoadsEveryGene() {
         when( geneWriteService.upsert( any(), anyBoolean(), any() ) ).thenAnswer( a -> a.getArgument( 0, Gene.class ) );
 
