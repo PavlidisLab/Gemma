@@ -38,6 +38,7 @@ import ubic.gemma.model.genome.biosequence.SequenceType;
 import ubic.gemma.model.genome.gene.GeneAlias;
 import ubic.gemma.model.genome.gene.GeneProduct;
 
+import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
@@ -72,6 +73,8 @@ public class NcbiGeneConverter implements Converter<Object, Object> {
     private AtomicReference<Throwable> failure = new AtomicReference<>();
     private volatile boolean stopped = false;
     private Thread convertThread;
+    @Nullable
+    private Set<Integer> keepWithoutProducts = null;
 
     /**
      * @return the genBank
@@ -175,6 +178,14 @@ public class NcbiGeneConverter implements Converter<Object, Object> {
 
     }
 
+    /**
+     * Genes with these NCBI IDs are passed on even when they have no products. NCBI lists no RNA accession for the
+     * mitochondrial genes, which is the only kind of product made here, so without this they are never loaded.
+     */
+    public void setKeepWithoutProducts( @Nullable Set<Integer> ncbiIds ) {
+        this.keepWithoutProducts = ncbiIds;
+    }
+
     public Collection<GeneProduct> convert( NCBIGene2Accession acc, Gene gene ) {
         Collection<GeneProduct> geneProducts = new HashSet<>();
         // initialize up to two Gene Products
@@ -259,7 +270,8 @@ public class NcbiGeneConverter implements Converter<Object, Object> {
                         }
                         Gene converted = NcbiGeneConverter.this.convert( data );
 
-                        if ( converted.getProducts().isEmpty() ) {
+                        if ( converted.getProducts().isEmpty() && !( keepWithoutProducts != null
+                                && keepWithoutProducts.contains( converted.getNcbiGeneId() ) ) ) {
                             if ( log.isDebugEnabled() ) log.debug( "Gene with no products skipped: " + converted );
                             continue;
                         }

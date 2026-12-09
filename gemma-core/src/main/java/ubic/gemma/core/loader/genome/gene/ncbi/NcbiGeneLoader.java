@@ -402,13 +402,13 @@ public class NcbiGeneLoader {
                 throw new IllegalStateException( "A dry run needs a transaction manager and a session factory." );
             }
             transactionTemplate.executeWithoutResult( status -> {
-                geneWriteService.upsert( gene, removeProducts, changes::add );
+                geneWriteService.upsert( gene, removeProducts && !gene.getProducts().isEmpty(), changes::add );
                 // run the SQL, so constraint violations and flush-time failures show up
                 sessionFactory.getCurrentSession().flush();
                 status.setRollbackOnly();
             } );
         } else {
-            geneWriteService.upsert( gene, removeProducts, changes::add );
+            geneWriteService.upsert( gene, removeProducts && !gene.getProducts().isEmpty(), changes::add );
         }
 
         boolean keptProducts = false;
@@ -534,6 +534,7 @@ public class NcbiGeneLoader {
         converter.setSourceDoneFlag( generatorDone );
         converter.setProducerDoneFlag( converterDone );
         converter.setFailure( failure );
+        converter.setKeepWithoutProducts( onlyNcbiIds );
 
         // create queue for GeneInfo objects
         final BlockingQueue<NcbiGeneData> geneInfoQueue = new ArrayBlockingQueue<>( queueSize );

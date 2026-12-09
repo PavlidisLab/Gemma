@@ -108,6 +108,48 @@ class NcbiGeneLoaderTest {
         assertThat( converterDone ).isFalse();
     }
 
+    /**
+     * NCBI lists no RNA accession for the mitochondrial genes, so they have no products; a requested gene is still
+     * passed on, and any other gene without products is still dropped.
+     */
+    @Test
+    void aRequestedGeneWithoutProductsIsKept() throws InterruptedException {
+        AtomicBoolean sourceDone = new AtomicBoolean( false );
+        AtomicBoolean converterDone = new AtomicBoolean( false );
+        NcbiGeneConverter converter = new NcbiGeneConverter() {
+            @Override
+            public Gene convert( NcbiGeneData data ) {
+                Gene g = Gene.Factory.newInstance();
+                g.setNcbiGeneId( data.getGeneInfo().getGeneId().equals( "4535" ) ? 4535 : 1 );
+                g.setProducts( new java.util.HashSet<>() );
+                return g;
+            }
+        };
+        converter.setFailure( new AtomicReference<>() );
+        converter.setSourceDoneFlag( sourceDone );
+        converter.setProducerDoneFlag( converterDone );
+        converter.setKeepWithoutProducts( java.util.Collections.singleton( 4535 ) );
+        BlockingQueue<NcbiGeneData> in = new ArrayBlockingQueue<>( 2 );
+        for ( String id : new String[] { "1", "4535" } ) {
+            NcbiGeneData d = new NcbiGeneData();
+            ubic.gemma.core.loader.genome.gene.ncbi.model.NCBIGeneInfo info = new ubic.gemma.core.loader.genome.gene.ncbi.model.NCBIGeneInfo();
+            info.setGeneId( id );
+            d.setGeneInfo( info );
+            in.put( d );
+        }
+        sourceDone.set( true );
+        BlockingQueue<Gene> out = new ArrayBlockingQueue<>( 2 );
+
+        converter.convert( in, out );
+
+        assertTimeoutPreemptively( Duration.ofSeconds( 30 ), () -> {
+            while ( !converterDone.get() ) {
+                Thread.sleep( 50 );
+            }
+        } );
+        assertThat( out ).extracting( Gene::getNcbiGeneId ).containsExactly( 4535 );
+    }
+
     @Test
     void aRestartIdThatIsNotInTheFileFails() {
         loader.setStartingNcbiId( 999999999 );
