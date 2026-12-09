@@ -105,6 +105,11 @@ public class ChainedEntityMapper<T extends Identifiable> implements EntityMapper
         }
 
         @Override
+        public boolean isAmbiguous( String identifier ) {
+            return !contains( identifier ) && Arrays.stream( chain ).anyMatch( e -> e.isAmbiguous( identifier ) );
+        }
+
+        @Override
         public Set<T> matchAll( String identifier ) {
             return Arrays.stream( chain )
                     .map( e -> e.matchAll( identifier ) )

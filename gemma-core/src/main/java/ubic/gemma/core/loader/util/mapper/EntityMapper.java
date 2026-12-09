@@ -117,6 +117,15 @@ public interface EntityMapper<T extends Identifiable> {
          * Calculate mapping statistics for a set of gene identifiers.
          */
         MappingStatistics getMappingStatistics( Collection<String> identifiers );
+
+        /**
+         * Check if the identifier matches more than one candidate and is refused for that reason.
+         * <p>
+         * Only mappers that refuse ambiguous identifiers report them; the others return false.
+         */
+        default boolean isAmbiguous( String identifier ) {
+            return false;
+        }
     }
 
     /**

@@ -475,14 +475,24 @@ public class SingleCellDataLoaderServiceImpl implements SingleCellDataLoaderServ
         try {
             Set<String> genes = loader.getGenes();
             platform = arrayDesignService.thawCompositeSequences( platform );
-            mapper = createElementsMapping( platform, genes );
-            EntityMapper.MappingStatistics stats = mapper.forCandidates( platform ).getMappingStatistics( genes );
-            mappingDetails = String.format( "Genes are mapped by %s. %.2f%% of genes are mapped and %.2f%% of the platform elements are covered.",
-                    mapper.getName(), 100.0 * stats.getOverlap(), 100.0 * stats.getCoverage() );
+            List<DesignElementMapper> mappers = createElementsMappers( platform );
+            mapper = chain( mappers );
+            GeneIdentifierMappingReport mapping = new GeneIdentifierMappingReport( mappers, platform.getCompositeSequences(), genes );
+            mappingDetails = String.format( "Genes are mapped by %s. %.2f%% of genes are mapped and %.2f%% of the platform elements are covered. %s",
+                    mapper.getName(), 100.0 * mapping.getOverlap(), 100.0 * mapping.getCoverage(), mapping.summarize( 20 ) );
             log.info( mappingDetails );
+            if ( !mapping.getAmbiguous().isEmpty() ) {
+                log.warn( "Ambiguous gene identifiers, not stored: " + String.join( ", ", mapping.getAmbiguous() ) );
+            }
+            if ( !mapping.getUnmapped().isEmpty() ) {
+                log.warn( "Gene identifiers that matched nothing, not stored: " + String.join( ", ", mapping.getUnmapped() ) );
+            }
+            if ( mapping.getNumberOfResolved() == 0 ) {
+                throw new IllegalArgumentException( "None of the available gene identifier mapping strategies applies to the given gene identifiers. " + mapping.summarize( 20 ) );
+            }
             loader.setDesignElementToGeneMapper( mapper );
             vectors = loader.loadVectors( platform.getCompositeSequences(), dim, qt )
-                    .peek( createStreamMonitor( ee, qt, getClass().getName(), 100, ( long ) ( stats.getCoverage() * platform.getCompositeSequences().size() ), config.getConsole() ) )
+                    .peek( createStreamMonitor( ee, qt, getClass().getName(), 100, ( long ) ( mapping.getCoverage() * platform.getCompositeSequences().size() ), config.getConsole() ) )
                     .collect( Collectors.toSet() );
         } catch ( IOException e ) {
             throw new RuntimeException( e );
@@ -501,48 +511,44 @@ public class SingleCellDataLoaderServiceImpl implements SingleCellDataLoaderServ
     }
 
     /**
-     * Default mapper for design elements which implement a few strategies:
+     * Mappers for gene identifiers, in order of precedence, each identifier being resolved by the first that can:
      * <ol>
-     *     <li>CompositeSequence name</li>
      *     <li>NCBI Gene ID</li>
      *     <li>Ensembl ID -- version numbers are ignored</li>
-     *     <li>Official symbols</li>
-     *     <li>Gene names</li>
+     *     <li>Official symbols -- last resort, not stored if more than one element has the symbol</li>
+     *     <li>Gene names -- same</li>
      * </ol>
+     * The platform element name is not used: it is not an identifier for sequencing data.
      *
      * @author poirigui
      */
-    private DesignElementMapper createElementsMapping( ArrayDesign platform, Collection<String> geneIdentifiers ) {
-        // create mapping by precedence of ID type
+    private List<DesignElementMapper> createElementsMappers( ArrayDesign platform ) {
         Map<CompositeSequence, Set<Gene>> cs2g = arrayDesignService.getGenesByCompositeSequence( platform, true );
         List<DesignElementMapper> mappers = new ArrayList<>();
-        // highest precedence is the probe name
-        Map<String, CompositeSequence> elementsMapping = new HashMap<>();
-        for ( CompositeSequence cs : platform.getCompositeSequences() ) {
-            elementsMapping.putIfAbsent( cs.getName(), cs );
-        }
-        mappers.add( new MapBasedDesignElementMapper( "Design Element Name", elementsMapping ) );
-        // then look for gene, E
         mappers.add( new NcbiIdDesignElementMapper( cs2g ) );
         mappers.add( new EnsemblIdDesignElementMapper( cs2g ) );
         mappers.add( new OfficialSymbolDesignElementMapper( cs2g ) );
         mappers.add( new GeneNameDesignElementMapper( cs2g ) );
-        DesignElementMapper bestMapper = null;
-        long numGenes = 0;
-        for ( DesignElementMapper mapper : mappers ) {
-            if ( log.isDebugEnabled() ) {
-                log.debug( mapper.getName() + ": " + mapper.forCandidates( platform ).getMappingStatistics( geneIdentifiers ) );
+        return mappers;
+    }
+
+    /**
+     * Combine the mappers so that each identifier is resolved by the first one that can.
+     */
+    @SuppressWarnings("unchecked")
+    private static DesignElementMapper chain( List<DesignElementMapper> mappers ) {
+        EntityMapper<CompositeSequence> chained = new ChainedEntityMapper<>( mappers.toArray( new EntityMapper[0] ) );
+        return new DesignElementMapper() {
+            @Override
+            public String getName() {
+                return chained.getName();
             }
-            long g = geneIdentifiers.stream().filter( mapper.forCandidates( platform )::contains ).count();
-            if ( g > numGenes ) {
-                bestMapper = mapper;
-                numGenes = g;
+
+            @Override
+            public StatefulEntityMapper<CompositeSequence> forCandidates( Collection<CompositeSequence> candidates ) {
+                return chained.forCandidates( candidates );
             }
-        }
-        if ( bestMapper == null ) {
-            throw new IllegalArgumentException( "None of the available gene identifier mapping strategy applies to the given gene identifiers." );
-        }
-        return bestMapper;
+        };
     }
 
     /**

@@ -31,6 +31,11 @@ public class OfficialSymbolDesignElementMapper extends AbstractGeneIdentifierBas
     }
 
     @Override
+    protected boolean refuseAmbiguousIdentifiers() {
+        return true;
+    }
+
+    @Override
     protected String processIdentifier( String identifier ) {
         return StringUtils.strip( identifier );
     }
