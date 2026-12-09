@@ -31,6 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * @author keshav
  */
+import ubic.gemma.core.loader.genome.gene.ncbi.model.NCBIGeneInfo;
+
 public class NCBIGeneParserTest {
 
     @Test
@@ -49,6 +51,20 @@ public class NCBIGeneParserTest {
         ncbiGeneInfoParser.setFilter( false );
         ncbiGeneInfoParser.parse( is );
         assertEquals( 99, ncbiGeneInfoParser.getResults().size() );
+    }
+
+    @Test
+    public void testAuthoritySymbolAndNameAreUsedWhenPresent() {
+        String line = "9606\t4535\tND1\t-\tMTND1\tHGNC:HGNC:7455|Ensembl:ENSG00000198888\tMT\t-\tNADH dehydrogenase, subunit 1 (complex I)\tprotein-coding\tMT-ND1\tmitochondrially encoded NADH dehydrogenase 1\tO\tother\t20240101\t-";
+        NCBIGeneInfo info = new NcbiGeneInfoParser().parseOneLine( line );
+        assertEquals( "ND1", info.getDefaultSymbol() );
+        ubic.gemma.model.genome.Gene gene = new NcbiGeneConverter().convert( info );
+        assertEquals( "MT-ND1", gene.getOfficialSymbol() );
+        assertEquals( "mitochondrially encoded NADH dehydrogenase 1", gene.getOfficialName() );
+        String plain = line.replace( "\tMT-ND1\tmitochondrially encoded NADH dehydrogenase 1\t", "\t-\t-\t" );
+        gene = new NcbiGeneConverter().convert( new NcbiGeneInfoParser().parseOneLine( plain ) );
+        assertEquals( "ND1", gene.getOfficialSymbol() );
+        assertEquals( "NADH dehydrogenase, subunit 1 (complex I)", gene.getOfficialName() );
     }
 
 }

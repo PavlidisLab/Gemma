@@ -155,6 +155,8 @@ public class NcbiGeneInfoParser extends BasicLineMapParser<String, NCBIGeneInfo>
             geneInfo.setMapLocation( fields[7] );
             geneInfo.setDescription( fields[8] );
             geneInfo.setGeneType( NCBIGeneInfo.typeStringToGeneType( fields[9] ) );
+            geneInfo.setAuthoritySymbol( fields[10].equals( "-" ) ? null : fields[10] );
+            geneInfo.setAuthorityName( fields[11].equals( "-" ) ? null : fields[11] );
             geneInfo.setSymbolIsFromAuthority( !fields[10].equals( "-" ) );
             geneInfo.setNameIsFromAuthority( !fields[11].equals( "-" ) );
             geneInfo.setNomenclatureStatus( fields[12].equals( "-" ) ?

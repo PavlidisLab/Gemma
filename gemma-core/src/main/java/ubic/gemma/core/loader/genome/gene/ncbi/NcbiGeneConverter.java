@@ -114,9 +114,10 @@ public class NcbiGeneConverter implements Converter<Object, Object> {
         Gene gene = Gene.Factory.newInstance();
 
         gene.setNcbiGeneId( Integer.parseInt( info.getGeneId() ) );
-        gene.setName( info.getDefaultSymbol() );
-        gene.setOfficialSymbol( info.getDefaultSymbol() );
-        gene.setOfficialName( info.getDescription() );
+        String symbol = info.getAuthoritySymbol() != null ? info.getAuthoritySymbol() : info.getDefaultSymbol();
+        gene.setName( symbol );
+        gene.setOfficialSymbol( symbol );
+        gene.setOfficialName( info.getAuthorityName() != null ? info.getAuthorityName() : info.getDescription() );
         gene.setEnsemblId( info.getEnsemblId() );
 
         /*
