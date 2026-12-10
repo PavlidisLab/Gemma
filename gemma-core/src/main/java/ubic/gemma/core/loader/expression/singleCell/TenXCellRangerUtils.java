@@ -2,6 +2,7 @@ package ubic.gemma.core.loader.expression.singleCell;
 
 import lombok.extern.slf4j.Slf4j;
 import no.uib.cipr.matrix.io.MatrixVectorReader;
+import ubic.gemma.core.loader.util.MatrixMarketUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.json.JSONException;
@@ -47,7 +48,7 @@ public class TenXCellRangerUtils {
 
     public static boolean detect10xFromMexFile( Path mexFile ) {
         String[] comments;
-        try ( MatrixVectorReader reader = new MatrixVectorReader( new InputStreamReader( new GZIPInputStream( Files.newInputStream( mexFile ) ), StandardCharsets.UTF_8 ) ) ) {
+        try ( MatrixVectorReader reader = MatrixMarketUtils.newMatrixVectorReader( new InputStreamReader( new GZIPInputStream( Files.newInputStream( mexFile ) ), StandardCharsets.UTF_8 ) ) ) {
             reader.readMatrixInfo();
             comments = reader.readComments();
         } catch ( IOException e ) {
