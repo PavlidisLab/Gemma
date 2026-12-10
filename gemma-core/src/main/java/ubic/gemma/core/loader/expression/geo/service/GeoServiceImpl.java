@@ -419,7 +419,7 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
 
         Collection<ExpressionExperiment> result = geoConverter.convert( series );
 
-        this.check( result, geoConverter.getAssaySplitAccessions() );
+        result = this.check( result, geoConverter.getAssaySplitAccessions() );
 
         this.getPubMedInfo( result );
 
@@ -841,10 +841,31 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
      * @param assaySplitAccessions accessions of the experiments that are one assay type of a split series; they are
      *                             loaded whatever their size so that no part of the series is lost
      */
-    private void check( Collection<ExpressionExperiment> result, Collection<String> assaySplitAccessions ) {
-        for ( ExpressionExperiment expressionExperiment : result ) {
-            this.check( expressionExperiment, assaySplitAccessions.contains( expressionExperiment.getShortName() ) );
+    private Collection<ExpressionExperiment> check( Collection<ExpressionExperiment> result, Collection<String> assaySplitAccessions ) {
+        if ( result.size() < 2 ) {
+            for ( ExpressionExperiment expressionExperiment : result ) {
+                this.check( expressionExperiment, assaySplitAccessions.contains( expressionExperiment.getShortName() ) );
+            }
+            return result;
         }
+        // A split series: a part with too few samples is left out, and the series fails only if none is left.
+        Collection<ExpressionExperiment> kept = new ArrayList<>( result.size() );
+        IllegalStateException firstFailure = null;
+        for ( ExpressionExperiment expressionExperiment : result ) {
+            try {
+                this.check( expressionExperiment, assaySplitAccessions.contains( expressionExperiment.getShortName() ) );
+                kept.add( expressionExperiment );
+            } catch ( IllegalStateException e ) {
+                if ( firstFailure == null ) {
+                    firstFailure = e;
+                }
+                log.warn( "Leaving out a part of the split series: " + e.getMessage() );
+            }
+        }
+        if ( kept.isEmpty() ) {
+            throw firstFailure;
+        }
+        return kept;
     }
 
     private void check( ExpressionExperiment ee, boolean assaySplitPart ) {
