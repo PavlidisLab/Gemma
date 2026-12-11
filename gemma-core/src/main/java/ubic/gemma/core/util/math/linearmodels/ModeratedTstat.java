@@ -25,6 +25,8 @@ import cern.colt.function.DoubleFunction;
 import cern.colt.list.BooleanArrayList;
 import cern.colt.list.DoubleArrayList;
 import org.apache.commons.math3.special.Gamma;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import cern.colt.matrix.DoubleMatrix1D;
 import cern.colt.matrix.impl.DenseDoubleMatrix1D;
@@ -44,6 +46,9 @@ import ubic.gemma.core.util.math.SpecFunc;
  * @author paul
  */
 public class ModeratedTstat {
+
+    private static final Logger log = LoggerFactory.getLogger( ModeratedTstat.class );
+
 
     private final static DoubleFunction digamma = new DoubleFunction() {
         @Override
@@ -133,8 +138,15 @@ public class ModeratedTstat {
             throw new IllegalStateException("There were no valid values of variance to perform eBayes parameter estimation");
         }
 
-        // stay away from zero variance
-        x = x.assign(Functions.max(1e-5 * DescriptiveWithMissing.median(new DoubleArrayList(vars.toArray()))));
+        // stay away from zero variance (limma fitFDist: m <- median(x); if m == 0, m <- 1; x <- pmax(x, 1e-5 * m)).
+        // When more than half of the variances are exactly zero the median is zero; flooring at zero leaves log(0) =
+        // -Inf in z, so evar is NaN and the prior degrees of freedom come out infinite.
+        double m = DescriptiveWithMissing.median( new DoubleArrayList( x.toArray() ) );
+        if ( m == 0 ) {
+            log.warn( "More than half of the residual variances are exactly zero: eBayes may be unreliable" );
+            m = 1;
+        }
+        x = x.assign( Functions.max( 1e-5 * m ) );
 
         // z <- log(x)
         DoubleMatrix1D z = x.copy().assign(Functions.log);
