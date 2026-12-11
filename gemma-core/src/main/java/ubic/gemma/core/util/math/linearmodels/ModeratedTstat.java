@@ -169,6 +169,8 @@ public class ModeratedTstat {
 
         // evar <- evar - mean(trigamma(df1/2))
         evar = evar - df1.copy().assign(Functions.div(2.0)).assign(trigamma).zSum() / df1.size();
+        log.info( String.format( "fitFDist: n=%d variances, median residual variance=%g, mean of log-scale statistic=%g, excess variance of it (evar)=%g%s",
+                n, m, emean, evar, evar > 0.0 ? "" : " (not above sampling variation, so the prior df is infinite)" ) );
         double df2;
         double s20;
         if (evar > 0.0) {
