@@ -25,6 +25,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.springframework.lang.Nullable;
+import ubic.gemma.model.genome.TaxonValueObject;
 
 import java.io.Serializable;
 
@@ -81,17 +82,30 @@ public class ArrayDesignReferenceValueObject implements Serializable {
     private String technologyType;
 
     /**
+     * The platform's primary taxon, as {@code ArrayDesignValueObject} has always serialized it. Kept on the
+     * reference form because clients read {@code arrayDesign.taxon} from the dataset samples payload; it is
+     * null only where the platform has no primary taxon.
+     */
+    @Nullable
+    private TaxonValueObject taxon;
+
+    public ArrayDesignReferenceValueObject( Long id, @Nullable String shortName, @Nullable String name,
+            @Nullable String technologyType ) {
+        this( id, shortName, name, technologyType, null );
+    }
+
+    /**
      * The identity-only form, for the callers that select two columns.
      */
     public ArrayDesignReferenceValueObject( Long id, @Nullable String shortName ) {
-        this( id, shortName, null, null );
+        this( id, shortName, null, null, null );
     }
 
     /**
      * Identity plus name, for the callers that have no technology type in hand.
      */
     public ArrayDesignReferenceValueObject( Long id, @Nullable String shortName, @Nullable String name ) {
-        this( id, shortName, name, null );
+        this( id, shortName, name, null, null );
     }
 
     @Override
@@ -119,7 +133,7 @@ public class ArrayDesignReferenceValueObject implements Serializable {
                 return null;
             }
             return new ArrayDesignReferenceValueObject( value.getId(), value.getShortName(), value.getName(),
-                    value.getTechnologyType() );
+                    value.getTechnologyType(), value.getTaxonObject() );
         }
     }
 }
