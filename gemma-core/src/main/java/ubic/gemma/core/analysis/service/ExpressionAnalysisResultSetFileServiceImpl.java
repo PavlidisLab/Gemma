@@ -23,6 +23,7 @@ import java.util.stream.Collectors;
 
 import static java.util.function.Function.identity;
 import static ubic.gemma.core.util.TsvUtils.format;
+import static ubic.gemma.core.util.TsvUtils.formatPvalue;
 import static ubic.gemma.core.util.TsvUtils.getTsvFormatBuilder;
 
 @Service
@@ -121,8 +122,8 @@ public class ExpressionAnalysisResultSetFileServiceImpl implements ExpressionAna
                             formatGenesAttribute( genes, Gene::getOfficialName ) ) );
                 }
                 record.addAll( Arrays.asList(
-                        format( analysisResult.getPvalue() ),
-                        format( analysisResult.getCorrectedPvalue() ),
+                        formatPvalue( analysisResult.getPvalue() ),
+                        formatPvalue( analysisResult.getCorrectedPvalue() ),
                         format( analysisResult.getRank() ) ) );
                 Map<Contrast, ContrastResult> contrastResultMap = analysisResult.getContrasts().stream()
                         .collect( Collectors.toMap( cr -> contrastFromResult( cr, factorIfContinuous ), identity() ) );
@@ -133,7 +134,7 @@ public class ExpressionAnalysisResultSetFileServiceImpl implements ExpressionAna
                         record.add( format( cr.getCoefficient() ) );
                         record.add( format( cr.getLogFoldChange() ) );
                         record.add( format( cr.getTstat() ) );
-                        record.add( format( cr.getPvalue() ) );
+                        record.add( formatPvalue( cr.getPvalue() ) );
                     } else {
                         record.add( format( Double.NaN ) );
                         record.add( format( Double.NaN ) );
