@@ -8,6 +8,8 @@ import ubic.gemma.model.common.description.Characteristic;
 import ubic.gemma.model.expression.bioAssay.BioAssay;
 import ubic.gemma.model.expression.biomaterial.BioMaterial;
 import ubic.gemma.model.expression.experiment.ExpressionExperiment;
+import ubic.gemma.persistence.service.expression.biomaterial.BioMaterialService;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -30,6 +32,9 @@ import java.util.Set;
 public class AddSamplesCli extends ExpressionExperimentManipulatingCLI {
 
     private static final String FILE_OPT = "f";
+
+    @Autowired
+    private BioMaterialService bioMaterialService;
 
     private Path file;
 
@@ -102,10 +107,14 @@ public class AddSamplesCli extends ExpressionExperimentManipulatingCLI {
                     bm.getCharacteristics().add( c );
                 }
 
+                // a BioAssay does not cascade to its BioMaterial, so that is saved first
+                bm.setSecurityOwner( ee ); // the ACL parent
+                bm = bioMaterialService.create( bm );
                 BioAssay ba = BioAssay.Factory.newInstance();
                 ba.setName( name );
                 ba.setArrayDesignUsed( template.getArrayDesignUsed() );
                 ba.setOriginalPlatform( template.getOriginalPlatform() );
+                ba.setSecurityOwner( ee );
                 ba.setSampleUsed( bm );
                 bm.getBioAssaysUsedIn().add( ba );
                 ee.getBioAssays().add( ba );
