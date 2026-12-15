@@ -55,8 +55,13 @@ public class BatchEffectPopulationCli extends ExpressionExperimentManipulatingCL
 
         log.info( "Processing: " + ee );
 
-        ser.fillBatchInformation( ee, isForce() );
-        addSuccessObject( ee, "Filled batch information." );
+        if ( ser.fillBatchInformation( ee, isForce() ) ) {
+            addSuccessObject( ee, "Filled batch information." );
+        } else {
+            // the reason is in the audit trail (singleton batches, or headers that are present but unusable)
+            addWarningObject( ee, "No batch information was recorded: the batches could not be determined from the FASTQ headers (see the batch audit events)." );
+            return;
+        }
         try {
             refreshExpressionExperimentFromGemmaWeb( ee, true, true );
         } catch ( Exception e ) {

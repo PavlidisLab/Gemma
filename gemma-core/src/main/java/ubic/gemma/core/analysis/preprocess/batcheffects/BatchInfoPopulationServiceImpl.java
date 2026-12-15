@@ -97,7 +97,7 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
     // though the default Throwable.class declaration also matches.
     @AuditedOnError( value = BatchInformationMissingEvent.class, exception = BatchInfoMissingException.class )
     @AuditedOnError( value = FailedBatchInformationFetchingEvent.class )
-    public void fillBatchInformation( ExpressionExperiment ee, boolean force ) throws BatchInfoPopulationException {
+    public boolean fillBatchInformation( ExpressionExperiment ee, boolean force ) throws BatchInfoPopulationException {
 
         ee = expressionExperimentService.thawLite( ee );
 
@@ -107,13 +107,13 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
         if ( !needed ) {
             BatchInfoPopulationServiceImpl.log
                     .info( "Study already has batch information, or it is known to be unavailable; use 'force' to override" );
-            return;
+            return true;
         }
 
         Collection<File> files = null;
         try {
             if ( isRNASeq ) {
-                this.createBatchFactorFromFASTQHeaders( ee );
+                return this.createBatchFactorFromFASTQHeaders( ee );
             } else {
                 // microarray case
                 files = this.fetchRawDataFiles( ee );
@@ -121,6 +121,7 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
                     throw new BatchInfoMissingException( ee, "No file were found." );
                 }
                 this.getBatchDataFromRawFiles( ee, files );
+                return true;
             }
         } catch ( BatchInfoPopulationException e ) {
             // Re-throw verbatim (covers BatchInfoMissingException too). The
@@ -161,7 +162,7 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
     /**
      * Look for batch information and create a Factor for batch if there is more than one batch.
      */
-    private void createBatchFactorFromFASTQHeaders( ExpressionExperiment ee ) {
+    private boolean createBatchFactorFromFASTQHeaders( ExpressionExperiment ee ) {
         // Read and store header data.
         // map of sample ID to raw headers
         Map<String, String> rawHeaders;
@@ -190,11 +191,11 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
             // rethrow, otherwise the outer @AuditedOnError on
             // fillBatchInformation would also fire a Failed*Event.
             log.info( "Batches unable to be determined from headers: " + ee );
-            return;
+            return false;
         } catch ( SingletonBatchesException e ) {
             // Same as above: audit emitted by @AuditedOnError on the helper.
             log.info( "At least one singleton batch: " + ee + " " + e.getMessage() );
-            return;
+            return false;
         }
 
         removeBatchFactors( ee, existing );
@@ -211,6 +212,8 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
             }
         }
 
+
+        return true;
     }
 
     /**
