@@ -31,12 +31,16 @@ import java.util.Set;
  */
 public class AddSamplesCli extends ExpressionExperimentManipulatingCLI {
 
-    private static final String FILE_OPT = "f";
+    private static final String FILE_OPT = "samplesFile";
 
     @Autowired
     private BioMaterialService bioMaterialService;
 
     private Path file;
+
+    public AddSamplesCli() {
+        setSingleExperimentMode();
+    }
 
     @Override
     public String getCommandName() {
@@ -50,7 +54,7 @@ public class AddSamplesCli extends ExpressionExperimentManipulatingCLI {
 
     @Override
     protected void buildExperimentOptions( Options options ) {
-        addSingleExperimentOption( options, Option.builder( FILE_OPT ).desc( "Tab-separated file: sample name, then one column per characteristic category" )
+        options.addOption( Option.builder( FILE_OPT ).desc( "Tab-separated file: sample name, then one column per characteristic category" )
                 .argName( "file path" ).hasArg().required().get() );
     }
 
