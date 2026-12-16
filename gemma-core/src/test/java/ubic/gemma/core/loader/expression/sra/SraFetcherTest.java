@@ -17,6 +17,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Tag("network")
 @ExtendWith(NetworkAvailableExtension.class)
 @NetworkAvailable(url = EntrezUtils.ESEARCH)
 public class SraFetcherTest {
