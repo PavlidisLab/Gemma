@@ -956,7 +956,21 @@ public class OntologyServiceTest extends BaseTest5 {
         when( experimentalFactorOntologyService.isOntologyLoaded() ).thenReturn( false );
         assertTrue( ontologyService.getCategoryTerms().stream()
                 .anyMatch( t -> "http://purl.obolibrary.org/obo/MONDO_0000001".equals( t.getUri() ) && "disease".equals( t.getLabel() ) ) );
+        // the retired EFO term stays listed, labelled "disease", while existing annotations still use it
         assertTrue( ontologyService.getCategoryTerms().stream()
-                .noneMatch( t -> "http://www.ebi.ac.uk/efo/EFO_0000408".equals( t.getUri() ) ) );
+                .anyMatch( t -> "http://www.ebi.ac.uk/efo/EFO_0000408".equals( t.getUri() ) && "disease".equals( t.getLabel() ) ) );
+    }
+
+    /** EFO loads EFO_0000408 as "obsolete_disease"; that must not replace the list's label for it. */
+    @Test
+    public void testObsoleteEfoTermDoesNotReplaceTheCategoryLabel() {
+        String uri = "http://www.ebi.ac.uk/efo/EFO_0000408";
+        OntologyTerm obsolete = mock( OntologyTerm.class );
+        when( obsolete.getUri() ).thenReturn( uri );
+        when( obsolete.getLabel() ).thenReturn( "obsolete_disease" );
+        when( obsolete.isObsolete() ).thenReturn( true );
+        when( experimentalFactorOntologyService.isOntologyLoaded() ).thenReturn( true );
+        when( experimentalFactorOntologyService.getTerm( uri ) ).thenReturn( obsolete );
+        assertTrue( ontologyService.getCategoryTerms().stream().noneMatch( t -> "obsolete_disease".equals( t.getLabel() ) ) );
     }
 }

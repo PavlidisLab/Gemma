@@ -66,6 +66,7 @@ public class ExperimentalDesignImporterImpl implements ExperimentalDesignImporte
      * The details of a factor line, e.g. {@code Category=biological sex Type=Categorical}. The category may contain
      * spaces (it is an ontology label) or underscores standing in for them.
      */
+    private static final String OBSOLETE_DISEASE_CATEGORY_URI = "http://www.ebi.ac.uk/efo/EFO_0000408";
     private static final Pattern FACTOR_DETAILS = Pattern.compile( "Category=(.+?)\\s+Type=(\\S+)" );
 
     @Autowired
@@ -617,7 +618,10 @@ public class ExperimentalDesignImporterImpl implements ExperimentalDesignImporte
                     // if EFO is loaded, the "sex" term is actually named "biological sex"
                     || ( "biological sex".equalsIgnoreCase( to.getLabel() ) && "sex".equalsIgnoreCase( lookup ) ) ) {
                 t = to;
-                break;
+                // "disease" is listed under both the retired EFO term and MONDO's during the transition; use MONDO's
+                if ( !OBSOLETE_DISEASE_CATEGORY_URI.equals( to.getUri() ) ) {
+                    break;
+                }
             }
         }
 

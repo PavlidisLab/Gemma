@@ -589,7 +589,9 @@ public class OntologyServiceImpl implements OntologyService, InitializingBean {
                     }
                     if ( experimentalFactorOntologyService.isOntologyLoaded() ) {
                         OntologyTerm efoTerm = experimentalFactorOntologyService.getTerm( termUri );
-                        if ( efoTerm != null ) {
+                        // EFO_0000408 is on the list as "disease" only while existing annotations still use it; EFO
+                        // has obsoleted it and loads it as "obsolete_disease", which must not replace the label.
+                        if ( efoTerm != null && !efoTerm.isObsolete() ) {
                             return efoTerm;
                         }
                     }
