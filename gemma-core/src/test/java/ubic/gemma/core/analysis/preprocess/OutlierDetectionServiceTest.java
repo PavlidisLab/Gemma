@@ -36,6 +36,7 @@ import java.util.Collection;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -108,6 +109,70 @@ public class OutlierDetectionServiceTest extends BaseTest5 {
 
         assert ( found1 && found2 );
 
+    }
+
+    /**
+     * Samples that differ only in how noisy they are, one of them 10% noisier: every correlation is high and they all
+     * lie within about 0.01 of each other. The rank-based rule alone calls samples here; none is an outlier.
+     */
+    @Test
+    public void testTightHighCorrelationsAreNotOutliers() {
+        double[] noise = new double[24];
+        java.util.Arrays.fill( noise, 0.3 );
+        noise[5] = 0.33;
+        DoubleMatrix<BioAssay, BioAssay> m = this.correlationsOfNoisySamples( noise, 5000, 1L );
+        assertEquals( 0, outlierDetectionService.identifyOutliersByMedianCorrelation( m ).size() );
+    }
+
+    @Test
+    public void testTooFewSamplesGiveNoOutliers() {
+        for ( int n : new int[] { 1, 2, 3, 5 } ) {
+            DoubleMatrix<BioAssay, BioAssay> m = this.createMatrix( n, ( i, j ) -> i == 0 || j == 0 ? 0.2 : 0.9 );
+            assertEquals( 0, outlierDetectionService.identifyOutliersByMedianCorrelation( m ).size(), "n=" + n );
+        }
+    }
+
+    @Test
+    public void testAClearOutlierIsStillCalledAndCarriesItsDeficit() {
+        DoubleMatrix<BioAssay, BioAssay> m = this.createMatrix( 20, ( i, j ) -> i == 3 || j == 3 ? 0.80 : 0.95 );
+        Collection<OutlierDetails> out = outlierDetectionService.identifyOutliersByMedianCorrelation( m );
+        assertEquals( 1, out.size() );
+        OutlierDetails o = out.iterator().next();
+        assertEquals( 4L, o.getBioAssayId() );
+        assertTrue( o.getMedianDeficit() >= 0.14 && o.getMedianDeficit() <= 0.16, "deficit " + o.getMedianDeficit() );
+    }
+
+    private DoubleMatrix<BioAssay, BioAssay> correlationsOfNoisySamples( double[] noise, int genes, long seed ) {
+        Random r = new Random( seed );
+        int n = noise.length;
+        double[] base = new double[genes];
+        for ( int g = 0; g < genes; g++ ) {
+            base[g] = 8 + 2 * r.nextGaussian();
+        }
+        double[][] x = new double[n][genes];
+        for ( int i = 0; i < n; i++ ) {
+            for ( int g = 0; g < genes; g++ ) {
+                x[i][g] = base[g] + noise[i] * r.nextGaussian();
+            }
+        }
+        org.apache.commons.math3.stat.correlation.PearsonsCorrelation pc = new org.apache.commons.math3.stat.correlation.PearsonsCorrelation();
+        return this.createMatrix( n, ( i, j ) -> pc.correlation( x[i], x[j] ) );
+    }
+
+    private DoubleMatrix<BioAssay, BioAssay> createMatrix( int n, java.util.function.BiFunction<Integer, Integer, Double> corr ) {
+        DoubleMatrix<BioAssay, BioAssay> matrix = new DenseDoubleMatrix<>( n, n );
+        for ( int i = 0; i < n; i++ ) {
+            BioAssay sample = BioAssay.Factory.newInstance( "s" + i );
+            sample.setId( i + 1L );
+            matrix.setRowName( sample, i );
+            matrix.setColumnName( sample, i );
+        }
+        for ( int i = 0; i < n; i++ ) {
+            for ( int j = 0; j < n; j++ ) {
+                matrix.set( i, j, i == j ? 1.0 : corr.apply( Math.min( i, j ), Math.max( i, j ) ) );
+            }
+        }
+        return matrix;
     }
 
     private DoubleMatrix<BioAssay, BioAssay> createMockMatrix() {

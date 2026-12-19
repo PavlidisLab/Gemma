@@ -44,4 +44,10 @@ public class OutlierDetails implements Serializable {
     private double firstQuartile = Double.MIN_VALUE;
     private double medianCorrelation = Double.MIN_VALUE;
     private double thirdQuartile = Double.MIN_VALUE;
+
+    /**
+     * How far this sample's median correlation lies below the median of all samples' median correlations. Set on the
+     * samples returned as outliers; {@link Double#NaN} otherwise.
+     */
+    private double medianDeficit = Double.NaN;
 }
