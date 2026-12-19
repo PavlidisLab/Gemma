@@ -46,6 +46,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -61,6 +62,11 @@ public class ExperimentalDesignImporterImpl implements ExperimentalDesignImporte
 
     private static final String EXPERIMENTAL_FACTOR_DESCRIPTION_LINE_INDICATOR = "#$";
     private static final int NUMBER_OF_EXTRA_COLUMNS_ALLOWED = 2;
+    /**
+     * The details of a factor line, e.g. {@code Category=biological sex Type=Categorical}. The category may contain
+     * spaces (it is an ontology label) or underscores standing in for them.
+     */
+    private static final Pattern FACTOR_DETAILS = Pattern.compile( "Category=(.+?)\\s+Type=(\\S+)" );
 
     @Autowired
     private BioMaterialService bioMaterialService;
@@ -198,20 +204,19 @@ public class ExperimentalDesignImporterImpl implements ExperimentalDesignImporte
                             + "\\s*",
                     "" ) ) ).trim();
             String categoryAndType = StringUtils.strip( experimentalFactorfields[1] );
-            String[] categoryAndTypeFields = StringUtils.split( categoryAndType );
+            Matcher details = FACTOR_DETAILS.matcher( categoryAndType );
+            if ( !details.matches() ) {
+                throw new IllegalArgumentException( "EF details should have the format 'Category=CATEGORY Type=TYPE', got '" + categoryAndType + "'" );
+            }
 
-            // e.g. Category=EnvironmentalHistory
-            String category = categoryAndTypeFields[0];
-            // e.g. EnvironmentalHistory
-            String categoryValue = StringUtils.split( category, "=" )[1];
+            // e.g. EnvironmentalHistory or biological sex
+            String categoryValue = details.group( 1 ).trim();
 
             ExperimentalFactor experimentalFactorFromFile = ExperimentalFactor.Factory.newInstance();
             experimentalFactorFromFile.setExperimentalDesign( experimentalDesign );
             Characteristic vc = this.termForCategoryLookup( categoryValue, terms );
 
-            // e.g. Category=EnvironmentalHistory
-            String categoryTypeValue = categoryAndTypeFields[1];
-            String factorType = StringUtils.split( categoryTypeValue, "=" )[1];
+            String factorType = details.group( 2 );
 
             // vc.setCategory( categoryType );
 
@@ -683,11 +688,8 @@ public class ExperimentalDesignImporterImpl implements ExperimentalDesignImporte
             experimentalFactorValueNames.add( factorName );
             String category = StringUtils.strip( fields[1] );
 
-            String[] descriptions = StringUtils.split( category );
-
-            if ( descriptions.length != 2 ) {
-                throw new IOException( "EF details should have the format 'Category=CATEGORY Type=TYPE' with no spaces inside the category "
-                        + "(write 'biological_sex', not 'biological sex'), got '" + category + "'" );
+            if ( !FACTOR_DETAILS.matcher( category ).matches() ) {
+                throw new IOException( "EF details should have the format 'Category=CATEGORY Type=TYPE', got '" + category + "'" );
             }
 
         }

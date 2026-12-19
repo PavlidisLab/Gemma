@@ -948,21 +948,15 @@ public class OntologyServiceTest extends BaseTest5 {
     }
 
     /**
-     * EFO obsoleted EFO_0000408 and loads it as "obsolete_disease". The category list's own "disease" must stay, or
-     * nothing can look the category up by its label (importDesign failed with "No term matches 'disease'").
+     * The "disease" category is MONDO_0000001. It used to be EFO_0000408, which EFO obsoleted and loads as
+     * "obsolete_disease", so no lookup by the label "disease" found it (importDesign: "No term matches 'disease'").
      */
     @Test
-    public void testCategoryTermKeepsItsLabelWhenEfoHasObsoletedIt() {
-        String uri = "http://www.ebi.ac.uk/efo/EFO_0000408";
-        OntologyTerm obsolete = mock( OntologyTerm.class );
-        when( obsolete.getUri() ).thenReturn( uri );
-        when( obsolete.getLabel() ).thenReturn( "obsolete_disease" );
-        when( obsolete.isObsolete() ).thenReturn( true );
-        when( experimentalFactorOntologyService.isOntologyLoaded() ).thenReturn( true );
-        when( experimentalFactorOntologyService.getTerm( uri ) ).thenReturn( obsolete );
-
+    public void testDiseaseCategoryIsTheMondoTerm() {
+        when( experimentalFactorOntologyService.isOntologyLoaded() ).thenReturn( false );
         assertTrue( ontologyService.getCategoryTerms().stream()
-                .anyMatch( t -> uri.equals( t.getUri() ) && "disease".equals( t.getLabel() ) ) );
-        assertTrue( ontologyService.getCategoryTerms().stream().noneMatch( t -> "obsolete_disease".equals( t.getLabel() ) ) );
+                .anyMatch( t -> "http://purl.obolibrary.org/obo/MONDO_0000001".equals( t.getUri() ) && "disease".equals( t.getLabel() ) ) );
+        assertTrue( ontologyService.getCategoryTerms().stream()
+                .noneMatch( t -> "http://www.ebi.ac.uk/efo/EFO_0000408".equals( t.getUri() ) ) );
     }
 }
