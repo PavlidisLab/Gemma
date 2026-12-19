@@ -131,6 +131,7 @@ public enum RelationTopicality {
      */
     private static final Set<String> TERM_LEVEL_SUBJECT_CATEGORIES = unmodifiable(
             "http://www.ebi.ac.uk/efo/EFO_0000408",            // disease
+            "http://purl.obolibrary.org/obo/MONDO_0000001",    // disease (EFO_0000408's successor)
             "http://gemma.msl.ubc.ca/ont/TGEMO_00101",         // disease model
             "http://purl.obolibrary.org/obo/CLO_0000031",      // cell line
             "http://www.ebi.ac.uk/efo/EFO_0000513",            // genotype
@@ -287,6 +288,7 @@ public enum RelationTopicality {
      */
     private static final Set<String> DISEASE_SUBJECT_CATEGORIES = unmodifiable(
             "http://www.ebi.ac.uk/efo/EFO_0000408",            // disease
+            "http://purl.obolibrary.org/obo/MONDO_0000001",    // disease (EFO_0000408's successor)
             "http://gemma.msl.ubc.ca/ont/TGEMO_00101"          // disease model
     );
 
