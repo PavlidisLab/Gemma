@@ -686,7 +686,8 @@ public class ExperimentalDesignImporterImpl implements ExperimentalDesignImporte
             String[] descriptions = StringUtils.split( category );
 
             if ( descriptions.length != 2 ) {
-                throw new IOException( "EF details should have the format 'Category=CATEGORY Type=TYPE'" );
+                throw new IOException( "EF details should have the format 'Category=CATEGORY Type=TYPE' with no spaces inside the category "
+                        + "(write 'biological_sex', not 'biological sex'), got '" + category + "'" );
             }
 
         }
