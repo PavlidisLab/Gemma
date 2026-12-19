@@ -145,6 +145,9 @@ public class OntologyServiceTest extends BaseTest5 {
     private ObiService obiService;
 
     @Autowired
+    private ExperimentalFactorOntologyService experimentalFactorOntologyService;
+
+    @Autowired
     private CellosaurusOntologyService cellosaurusOntologyService;
 
     @Autowired
@@ -164,7 +167,7 @@ public class OntologyServiceTest extends BaseTest5 {
         // characteristicReadService belongs here too: it was the one collaborator left holding
         // invocations across tests, so a `never()` verification against it reported the PREVIOUS
         // test's call and failed on test order rather than on behaviour.
-        reset( chebiOntologyService, obiService, cellosaurusOntologyService, searchService,
+        reset( experimentalFactorOntologyService, chebiOntologyService, obiService, cellosaurusOntologyService, searchService,
                 characteristicReadService );
     }
 
@@ -942,5 +945,24 @@ public class OntologyServiceTest extends BaseTest5 {
         assertEquals( "correct label", statement.getValue() );
         verify( characteristicService ).update( same( statement ) );
         verify( characteristicService, never() ).update( same( upToDate ) );
+    }
+
+    /**
+     * EFO obsoleted EFO_0000408 and loads it as "obsolete_disease". The category list's own "disease" must stay, or
+     * nothing can look the category up by its label (importDesign failed with "No term matches 'disease'").
+     */
+    @Test
+    public void testCategoryTermKeepsItsLabelWhenEfoHasObsoletedIt() {
+        String uri = "http://www.ebi.ac.uk/efo/EFO_0000408";
+        OntologyTerm obsolete = mock( OntologyTerm.class );
+        when( obsolete.getUri() ).thenReturn( uri );
+        when( obsolete.getLabel() ).thenReturn( "obsolete_disease" );
+        when( obsolete.isObsolete() ).thenReturn( true );
+        when( experimentalFactorOntologyService.isOntologyLoaded() ).thenReturn( true );
+        when( experimentalFactorOntologyService.getTerm( uri ) ).thenReturn( obsolete );
+
+        assertTrue( ontologyService.getCategoryTerms().stream()
+                .anyMatch( t -> uri.equals( t.getUri() ) && "disease".equals( t.getLabel() ) ) );
+        assertTrue( ontologyService.getCategoryTerms().stream().noneMatch( t -> "obsolete_disease".equals( t.getLabel() ) ) );
     }
 }
