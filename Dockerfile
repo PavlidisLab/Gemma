@@ -205,9 +205,34 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=3 \
 #     ghcr.io/pavlidislab/gemma-cli:2.0.0-alpha <command> [args...]
 # (Config is read from $HOME/Gemma.properties; GEMMA_* env vars also work and
 #  take precedence — see CONTAINER_CONFIG.md.)
+# HDF5 native libraries for the JNI classes in vendor/hdf5/hdf5-1.12.3.jar (the jar
+# holds Java classes only; without these, reading an h5ad fails with
+# UnsatisfiedLinkError: H5.H5dont_atexit). Taken from the HDF Group 1.12.3 Linux
+# release so the version matches the jar; zlib and aec are linked statically.
+FROM debian:bookworm-slim AS hdf5-native
+ARG HDF5_TARBALL_SHA256=dd4e563fdf1c3b4f62ea8820be93b0c09303e307933e66772b6f62f5bd2b7b8f
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/hdf5.tar.gz \
+      https://github.com/HDFGroup/hdf5/releases/download/hdf5-1_12_3/hdf5-1_12_3-ubuntu-2204.tar.gz \
+ && echo "${HDF5_TARBALL_SHA256}  /tmp/hdf5.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/hdf5.tar.gz -C /tmp hdf5/HDF5-1.12.3-Linux.tar.gz \
+ && mkdir -p /opt/hdf5/lib \
+ && tar -xzf /tmp/hdf5/HDF5-1.12.3-Linux.tar.gz --strip-components=5 -C /opt/hdf5/lib \
+      HDF5-1.12.3-Linux/HDF_Group/HDF5/1.12.3/lib/libhdf5.so.200.3.0 \
+      HDF5-1.12.3-Linux/HDF_Group/HDF5/1.12.3/lib/libhdf5_java.so.200.2.0 \
+ && ln -s libhdf5.so.200.3.0 /opt/hdf5/lib/libhdf5.so.200 \
+ && ln -s libhdf5_java.so.200.2.0 /opt/hdf5/lib/libhdf5_java.so \
+ && rm -rf /tmp/hdf5 /tmp/hdf5.tar.gz
+
 FROM eclipse-temurin:25-jre AS cli
 
 COPY --from=build /build/gemma-cli/target/appassembler /opt/gemma-cli
+COPY --from=hdf5-native /opt/hdf5/lib /opt/hdf5/lib
+# On Linux the JVM's default java.library.path includes LD_LIBRARY_PATH, so this
+# needs no change to the launcher's JVM options.
+ENV LD_LIBRARY_PATH=/opt/hdf5/lib
 
 # Non-root user with a writable HOME so $HOME/Gemma.properties resolves and the
 # CLI can write caches/logs under a mounted appdata dir.

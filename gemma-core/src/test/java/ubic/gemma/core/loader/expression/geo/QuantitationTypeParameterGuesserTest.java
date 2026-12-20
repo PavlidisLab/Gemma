@@ -309,4 +309,56 @@ public class QuantitationTypeParameterGuesserTest {
         qt.setGeneralType( GeneralType.QUANTITATIVE );
         qt.setType( StandardQuantitationType.AMOUNT );
     }
+
+    private static QuantitationType qt( String description ) {
+        QuantitationType qt = QuantitationType.Factory.newInstance();
+        qt.setName( "VALUE" );
+        QuantitationTypeParameterGuesser.guessQuantitationTypeParameters( qt, "VALUE", description, "7.1" );
+        return qt;
+    }
+
+    private static java.util.List<String[]> values( String... v ) {
+        return java.util.Collections.singletonList( v );
+    }
+
+    @Test
+    public void testScaleFromDataWhenTheDescriptionSaysNothingAndTheValuesAreLog2() {
+        QuantitationType qt = qt( "normalized signal intensity" );
+        assertEquals( ScaleType.LINEAR, qt.getScale() );
+        QuantitationTypeParameterGuesser.reconcileScaleWithData( qt, values( "2.5", "7.31", "13.9" ) );
+        assertEquals( ScaleType.LOG2, qt.getScale() );
+    }
+
+    @Test
+    public void testScaleFromDataWhenTheDescriptionAssumesLog2ButTheValuesAreLinear() {
+        QuantitationType qt = qt( "MAS5.0 signal intensity" );
+        assertEquals( ScaleType.LOG2, qt.getScale() );
+        QuantitationTypeParameterGuesser.reconcileScaleWithData( qt, values( "35.5", "812.25", "20441.5" ) );
+        assertEquals( ScaleType.LINEAR, qt.getScale() );
+    }
+
+    @Test
+    public void testScaleFromDataLogWithoutBaseInTheLog2Range() {
+        QuantitationType qt = qt( "Normalized (log) signal" );
+        assertEquals( ScaleType.LOGBASEUNKNOWN, qt.getScale() );
+        QuantitationTypeParameterGuesser.reconcileScaleWithData( qt, values( "3.5", "12.5", "15.25" ) );
+        assertEquals( ScaleType.LOG2, qt.getScale() );
+    }
+
+    @Test
+    public void testScaleIsKeptWhenTheDataDoNotDecideIt() {
+        // negative values, counts and values between the log and linear ranges say nothing certain
+        for ( String[] v : new String[][] { { "-1.5", "8.25", "12.5" }, { "1", "5", "9" }, { "30.5", "120.25", "800.5" } } ) {
+            QuantitationType qt = qt( "normalized signal intensity" );
+            QuantitationTypeParameterGuesser.reconcileScaleWithData( qt, values( v ) );
+            assertEquals( ScaleType.LINEAR, qt.getScale() );
+        }
+    }
+
+    @Test
+    public void testScaleIsKeptWhenTheDescriptionAgreesWithTheData() {
+        QuantitationType qt = qt( "log2 signal" );
+        QuantitationTypeParameterGuesser.reconcileScaleWithData( qt, values( "3.5", "12.5" ) );
+        assertEquals( ScaleType.LOG2, qt.getScale() );
+    }
 }

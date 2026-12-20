@@ -10,6 +10,8 @@ public final class ExternalDatabases {
     public static final String
             GEO = "GEO",
             SRA = "SRA",
+            BIOPROJECT = "BioProject",
+            BIOSAMPLE = "BioSample",
             ARRAY_EXPRESS = "ArrayExpress",
             BIO_STUDIES = "BioStudies",
             GENE = "gene",

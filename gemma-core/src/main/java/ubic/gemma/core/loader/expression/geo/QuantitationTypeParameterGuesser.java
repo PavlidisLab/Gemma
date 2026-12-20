@@ -433,6 +433,81 @@ public class QuantitationTypeParameterGuesser {
 
     }
 
+    /**
+     * Largest value that is still taken as log-transformed intensity; same bound as the LOG2 rung in
+     * {@code QuantitationTypeDetectionUtils}.
+     */
+    private static final double MAX_LOG_SCALE = 20;
+    private static final double MAX_LOGBASEUNKNOWN_SCALE = 11;
+    private static final double MAX_LOG10_SCALE = 4.81;
+    /**
+     * Smallest maximum that is taken as linear intensity, 10^3.2, as in {@code QuantitationTypeDetectionUtils}.
+     */
+    private static final double MIN_LINEAR_SCALE = Math.pow( 10, 3.2 );
+
+    /**
+     * Correct the scale guessed from the GEO text when the values themselves say otherwise.
+     * <p>
+     * The text often does not mention a scale ("normalized signal intensity"), in which case
+     * {@link #guessScaleType} falls back to LINEAR, and a few patterns ("MAS5 signal", "RMA") assume LOG2. Only the
+     * LINEAR, LOG2 and LOGBASEUNKNOWN scales of a non-ratiometric amount are reconsidered, and only on the ranges
+     * {@code QuantitationTypeDetectionUtils#infer} uses for them (maximum below 20 is log-scaled, at least 10^3.2 is
+     * linear, nothing is changed if there are negative values or the values are integers), so a type fixed here does
+     * not trip the mismatch check at processing time.
+     *
+     * @param vectors the values of one quantitation type, one array per design element; non-numeric entries are ignored
+     */
+    public static void reconcileScaleWithData( QuantitationType qt, Collection<String[]> vectors ) {
+        if ( qt.getType() != StandardQuantitationType.AMOUNT || qt.getGeneralType() != GeneralType.QUANTITATIVE
+                || Boolean.TRUE.equals( qt.getIsRatio() ) || qt.getRepresentation() != PrimitiveType.DOUBLE ) {
+            return;
+        }
+        ScaleType guessed = qt.getScale();
+        if ( guessed != ScaleType.LINEAR && guessed != ScaleType.LOG2 && guessed != ScaleType.LOGBASEUNKNOWN ) {
+            return;
+        }
+        double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
+        boolean allIntegers = true;
+        long n = 0;
+        for ( String[] vector : vectors ) {
+            if ( vector == null ) continue;
+            for ( String v : vector ) {
+                if ( v == null || v.isEmpty() ) continue;
+                double d;
+                try {
+                    d = Double.parseDouble( v );
+                } catch ( NumberFormatException e ) {
+                    continue;
+                }
+                if ( Double.isNaN( d ) || Double.isInfinite( d ) ) continue;
+                n++;
+                if ( d < min ) min = d;
+                if ( d > max ) max = d;
+                if ( allIntegers && d != Math.rint( d ) ) allIntegers = false;
+            }
+        }
+        if ( n == 0 || min < 0 || allIntegers || max <= 1 ) {
+            return; // nothing to go by, or counts, percentages or values that can be negative on a linear scale
+        }
+        ScaleType inferred;
+        if ( max < MAX_LOG10_SCALE ) {
+            return; // LOG10 is not assigned from the data alone
+        } else if ( max < MAX_LOGBASEUNKNOWN_SCALE ) {
+            inferred = ScaleType.LOGBASEUNKNOWN;
+        } else if ( max < MAX_LOG_SCALE ) {
+            inferred = ScaleType.LOG2;
+        } else if ( max >= MIN_LINEAR_SCALE ) {
+            inferred = ScaleType.LINEAR;
+        } else {
+            return;
+        }
+        if ( inferred != guessed ) {
+            log.info( String.format( "The values of %s lie in [%s, %s], which is a %s scale rather than the %s guessed from the description; using %s.",
+                    qt.getName(), min, max, inferred, guessed, inferred ) );
+            qt.setScale( inferred );
+        }
+    }
+
     protected static Boolean guessIsBackground( String name, String description ) {
         for ( Map.Entry<Boolean, Set<String>> ibEntry : QuantitationTypeParameterGuesser.isBackgroundDescPatterns.entrySet() ) {
             Boolean type = ibEntry.getKey();

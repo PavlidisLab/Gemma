@@ -32,6 +32,7 @@ import java.util.zip.ZipOutputStream;
 import static ubic.gemma.core.analysis.expression.diff.DiffExAnalyzerUtils.formatInteraction;
 import static ubic.gemma.core.datastructure.matrix.io.ExpressionDataWriterUtils.constructExperimentalFactorName;
 import static ubic.gemma.core.util.TsvUtils.format;
+import static ubic.gemma.core.util.TsvUtils.formatPvalue;
 import static ubic.gemma.core.util.TsvUtils.formatComment;
 
 /**
@@ -251,8 +252,8 @@ public class DiffExAnalysisResultSetWriter {
             Double pvalue = dear.getPvalue();
 
             probeBuffer
-                    .append( "\t" ).append( format( correctedPvalue ) )
-                    .append( "\t" ).append( format( pvalue ) );
+                    .append( "\t" ).append( formatPvalue( correctedPvalue ) )
+                    .append( "\t" ).append( formatPvalue( pvalue ) );
         }
 
         return sortedFirstColumnOfResults;
@@ -376,7 +377,7 @@ public class DiffExAnalysisResultSetWriter {
                 ContrastResult contrast = dear.getContrasts().iterator().next();
                 Double coefficient = contrast.getCoefficient();
                 Double pValue = contrast.getPvalue();
-                buf.append( "\t" ).append( format( coefficient ) ).append( "\t" ).append( format( pValue ) ).append( "\n" );
+                buf.append( "\t" ).append( format( coefficient ) ).append( "\t" ).append( formatPvalue( pValue ) ).append( "\n" );
             }
 
         } else {
@@ -425,7 +426,7 @@ public class DiffExAnalysisResultSetWriter {
                     Double foldChange = contrast.getLogFoldChange();
                     Double pValue = contrast.getPvalue();
                     Double tStat = contrast.getTstat();
-                    String contrastData = "\t" + format( foldChange ) + "\t" + format( tStat ) + "\t" + format( pValue );
+                    String contrastData = "\t" + format( foldChange ) + "\t" + format( tStat ) + "\t" + formatPvalue( pValue );
                     assert contrast.getFactorValue() != null;
                     factorValueToData.put( contrast.getFactorValue(), contrastData );
                 }

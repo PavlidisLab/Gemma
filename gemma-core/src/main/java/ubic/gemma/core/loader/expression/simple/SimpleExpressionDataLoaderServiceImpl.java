@@ -319,6 +319,9 @@ public class SimpleExpressionDataLoaderServiceImpl implements SimpleExpressionDa
         if ( sampleMetaData.getAccession() != null ) {
             bioAssay.setAccession( convertDatabaseEntry( sampleMetaData.getAccession() ) );
         }
+        bioAssay.setLibraryStrategy( sampleMetaData.getLibraryStrategy() );
+        bioAssay.setLibrarySelection( sampleMetaData.getLibrarySelection() );
+        bioAssay.setSequencePairedReads( sampleMetaData.getPairedReads() );
         bioAssay.setSampleUsed( bioMaterial );
         bioMaterial.getBioAssaysUsedIn().add( bioAssay );
         return bioAssay;

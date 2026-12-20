@@ -26,6 +26,11 @@ public class GeneNameDesignElementMapper extends AbstractGeneIdentifierBasedDesi
     }
 
     @Override
+    protected boolean refuseAmbiguousIdentifiers() {
+        return true;
+    }
+
+    @Override
     protected String processIdentifier( String identifier ) {
         return StringUtils.strip( identifier );
     }

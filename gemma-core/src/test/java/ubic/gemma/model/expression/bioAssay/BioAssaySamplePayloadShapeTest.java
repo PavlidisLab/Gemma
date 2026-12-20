@@ -78,9 +78,30 @@ public class BioAssaySamplePayloadShapeTest {
 
         assertThat( ad ).isNotNull();
         assertThat( ad.fieldNames() ).toIterable()
-                .containsExactlyInAnyOrder( "id", "shortName", "name", "technologyType" );
+                .containsExactlyInAnyOrder( "id", "shortName", "name", "technologyType", "taxon" );
         assertThat( ad.get( "shortName" ).asText() ).isEqualTo( "GPL96" );
         assertThat( ad.get( "technologyType" ).asText() ).isEqualTo( "ONECOLOR" );
+    }
+
+    /**
+     * Clients read {@code arrayDesign.taxon} off each assay (gemmapy's samples model does), so the reference
+     * shape keeps the platform's primary taxon, which {@code ArrayDesignValueObject} has always served.
+     */
+    @Test
+    public void anAssaysPlatformKeepsItsPrimaryTaxon() throws Exception {
+        ubic.gemma.model.genome.Taxon mouse = new ubic.gemma.model.genome.Taxon();
+        mouse.setId( 2L );
+        mouse.setScientificName( "Mus musculus" );
+        mouse.setCommonName( "mouse" );
+        ArrayDesign ad = platform();
+        ad.setPrimaryTaxon( mouse );
+        BioAssay ba = BioAssay.Factory.newInstance();
+        ba.setId( 3000L );
+        ba.setName( "GSM900001" );
+        ba.setArrayDesignUsed( ad );
+        JsonNode node = mapper.readTree( mapper.writeValueAsString( new BioAssayValueObject( ba ) ) ).get( "arrayDesign" );
+
+        assertThat( node.get( "taxon" ).get( "scientificName" ).asText() ).isEqualTo( "Mus musculus" );
     }
 
     /** The same projection on the switched-from platform, which is the same object with the same bulk. */
@@ -90,7 +111,7 @@ public class BioAssaySamplePayloadShapeTest {
 
         assertThat( op ).isNotNull();
         assertThat( op.fieldNames() ).toIterable()
-                .containsExactlyInAnyOrder( "id", "shortName", "name", "technologyType" );
+                .containsExactlyInAnyOrder( "id", "shortName", "name", "technologyType", "taxon" );
     }
 
     /**

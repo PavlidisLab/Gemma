@@ -9,7 +9,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Map;
-import java.util.WeakHashMap;
+import java.util.HashMap;
 
 /**
  * Resolve a bunch of NCBI DTDs in the classpath.
@@ -18,7 +18,7 @@ import java.util.WeakHashMap;
 @Slf4j
 class NcbiEntityResolver implements EntityResolver {
 
-    private static final Map<String, byte[]> dtdCache = new WeakHashMap<>();
+    private static final Map<String, byte[]> dtdCache = new HashMap<>();
 
     private final String[] NAMESPACES = new String[] {
             "http://www.ncbi.nlm.nih.gov/entrez/query/DTD/",

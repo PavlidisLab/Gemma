@@ -43,6 +43,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Date;
+import java.util.Set;
 
 import static ubic.gemma.cli.util.EntityOptionsUtils.addTaxonOption;
 import static ubic.gemma.cli.util.OptionsUtils.requires;
@@ -82,6 +83,7 @@ public class NcbiGeneLoaderCLI extends AbstractAuthenticatedCLI {
     private Integer startNcbiId = null;
     @Nullable
     private Integer limit = null;
+    private Set<Integer> onlyNcbiIds = null;
     private boolean dryRun = false;
     private boolean noRemove = false;
     @Nullable
@@ -128,6 +130,11 @@ public class NcbiGeneLoaderCLI extends AbstractAuthenticatedCLI {
                 .desc( "Stop after this many genes. No taxon is marked as having usable genes and the GENE database's last-updated date is not changed." )
                 .build() );
 
+        options.addOption( Option.builder( "gene" ).longOpt( "gene" ).hasArg().argName( "ncbi ids" )
+                .desc( "Comma-delimited NCBI gene IDs: load only these genes and skip all others in the files. No taxon is "
+                        + "marked as having usable genes and the GENE database's last-updated date is not changed." )
+                .build() );
+
         options.addOption( "dryRun", "dry-run", false, "Load each gene as usual, flush it to the database, then roll it back; "
                 + "files are still downloaded. Reports the genes that would be created or updated, the gene products that would "
                 + "be removed, and every gene that fails. Combine with -limit to rehearse a few genes." );
@@ -165,7 +172,9 @@ public class NcbiGeneLoaderCLI extends AbstractAuthenticatedCLI {
             return;
         }
 
-        if ( limit != null && loader.getLoadedGeneCount() >= limit ) {
+        if ( onlyNcbiIds != null ) {
+            log.warn( "Only genes " + onlyNcbiIds + " were loaded; the " + ExternalDatabases.GENE + " database's last-updated date was not changed." );
+        } else if ( limit != null && loader.getLoadedGeneCount() >= limit ) {
             log.warn( "Stopped at the limit of " + limit + " genes; the " + ExternalDatabases.GENE + " database's last-updated date was not changed." );
         } else {
             ExternalDatabase ed = externalDatabaseService.findByNameWithAuditTrail( ExternalDatabases.GENE );
@@ -192,6 +201,7 @@ public class NcbiGeneLoaderCLI extends AbstractAuthenticatedCLI {
         loader.setSkipDownload( this.skipDownload );
         loader.setStartingNcbiId( startNcbiId );
         loader.setLimit( limit );
+        loader.setOnlyNcbiIds( onlyNcbiIds );
         loader.setDryRun( dryRun );
         loader.setRemoveProducts( !noRemove );
         loader.setChangeSink( report );
@@ -250,6 +260,16 @@ public class NcbiGeneLoaderCLI extends AbstractAuthenticatedCLI {
             this.limit = ( ( Number ) commandLine.getParsedOptionValue( "limit" ) ).intValue();
             if ( this.limit <= 0 ) {
                 throw new ParseException( "-limit must be a positive number of genes." );
+            }
+        }
+        if ( commandLine.hasOption( "gene" ) ) {
+            this.onlyNcbiIds = new java.util.TreeSet<>();
+            for ( String id : commandLine.getOptionValue( "gene" ).split( "," ) ) {
+                try {
+                    this.onlyNcbiIds.add( Integer.parseInt( id.trim() ) );
+                } catch ( NumberFormatException e ) {
+                    throw new ParseException( "-gene takes NCBI gene IDs, not '" + id + "'." );
+                }
             }
         }
         this.dryRun = commandLine.hasOption( "dryRun" );

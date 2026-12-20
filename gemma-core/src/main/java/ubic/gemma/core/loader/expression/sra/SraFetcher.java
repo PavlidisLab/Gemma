@@ -47,30 +47,42 @@ public class SraFetcher {
         if ( accession.startsWith( "SRX" ) ) {
             return fetch( Collections.singletonList( accession ) );
         } else {
-            URL searchUrl = EntrezUtils.search( "sra", EntrezUtils.quoteTerm( accession ) + "[accn]", EntrezRetmode.XML, ncbiApiKey );
-            log.debug( "There are non-SRX accessions, performing a search with " + searchUrl + " to resolve their IDs..." );
-            EntrezQuery query = retryTemplate.execute( EntrezUtils.retryNicely( ( ctx ) -> {
-                try ( InputStream in = searchUrl.openStream() ) {
-                    return EntrezXmlUtils.getQuery( EntrezXmlUtils.parse( in ) );
-                } catch ( IOException e ) {
-                    throw new RuntimeException( e );
-                }
-            }, ncbiApiKey ), "fetching " + searchUrl );
-            List<SraExperimentPackage> experimentPackages = new ArrayList<>();
-            for ( int i = 0; i < query.getTotalRecords(); i += BATCH_SIZE ) {
-                URL fetchUrl = EntrezUtils.fetch( "sra", query, EntrezRetmode.XML, "full", i, BATCH_SIZE, ncbiApiKey );
-                log.debug( "Fetching XML metadata for " + String.join( ",", accession ) + " from " + fetchUrl + "..." );
-                SraExperimentPackageSet r = retryTemplate.execute( EntrezUtils.retryNicely( ( ctx ) -> {
-                    try ( InputStream in = fetchUrl.openStream() ) {
-                        return new SraXmlParser().parse( in );
-                    }
-                }, ncbiApiKey ), "fetching " + fetchUrl );
-                experimentPackages.addAll( r.getExperimentPackages() );
-            }
-            SraExperimentPackageSet result = new SraExperimentPackageSet();
-            result.setExperimentPackages( experimentPackages );
-            return result;
+            return search( EntrezUtils.quoteTerm( accession ) + "[accn]", accession );
         }
+    }
+
+    private SraExperimentPackageSet search( String term, String accession ) throws IOException {
+        URL searchUrl = EntrezUtils.search( "sra", term, EntrezRetmode.XML, ncbiApiKey );
+        log.debug( "Performing a search with " + searchUrl + " to resolve their IDs..." );
+        EntrezQuery query = retryTemplate.execute( EntrezUtils.retryNicely( ( ctx ) -> {
+            try ( InputStream in = searchUrl.openStream() ) {
+                return EntrezXmlUtils.getQuery( EntrezXmlUtils.parse( in ) );
+            } catch ( IOException e ) {
+                throw new RuntimeException( e );
+            }
+        }, ncbiApiKey ), "fetching " + searchUrl );
+        List<SraExperimentPackage> experimentPackages = new ArrayList<>();
+        for ( int i = 0; i < query.getTotalRecords(); i += BATCH_SIZE ) {
+            URL fetchUrl = EntrezUtils.fetch( "sra", query, EntrezRetmode.XML, "full", i, BATCH_SIZE, ncbiApiKey );
+            log.debug( "Fetching XML metadata for " + String.join( ",", accession ) + " from " + fetchUrl + "..." );
+            SraExperimentPackageSet r = retryTemplate.execute( EntrezUtils.retryNicely( ( ctx ) -> {
+                try ( InputStream in = fetchUrl.openStream() ) {
+                    return new SraXmlParser().parse( in );
+                }
+            }, ncbiApiKey ), "fetching " + fetchUrl );
+            experimentPackages.addAll( r.getExperimentPackages() );
+        }
+        SraExperimentPackageSet result = new SraExperimentPackageSet();
+        result.setExperimentPackages( experimentPackages );
+        return result;
+    }
+
+    /**
+     * Fetch all the SRA experiments of a BioProject (PRJNA, PRJEB or PRJDB accession).
+     */
+    public SraExperimentPackageSet fetchByBioProject( String bioProject ) throws IOException {
+        // [accn] does not match BioProject accessions
+        return search( EntrezUtils.quoteTerm( bioProject ) + "[BioProject]", bioProject );
     }
 
     /**

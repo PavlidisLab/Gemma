@@ -95,6 +95,8 @@ call add_external_database('gene', NULL, NULL, 'https://ftp.ncbi.nih.gov/gene/DA
 call add_external_database('go', NULL, NULL, 'https://ftp.ncbi.nih.gov/gene/DATA/gene2go.gz', 'ONTOLOGY');
 call add_external_database('multifunctionality', NULL, NULL, NULL, 'OTHER');
 call add_external_database('gene2cs', NULL, NULL, NULL, 'OTHER');
+call add_external_database ('BioProject', 'NCBI BioProject', 'https://www.ncbi.nlm.nih.gov/bioproject/', NULL, 'EXPRESSION');
+call add_external_database ('BioSample', 'NCBI BioSample', 'https://www.ncbi.nlm.nih.gov/biosample/', NULL, 'EXPRESSION');
 call add_external_database('CELLxGENE', NULL, NULL, NULL, 'EXPRESSION');
 call add_external_database('Cellosaurus', 'Cellosaurus - knowledge resource on cell lines; used for cell-line name resolution (backup for the Cell Line Ontology).', 'https://www.cellosaurus.org/', 'https://ftp.expasy.org/databases/cellosaurus/', 'ONTOLOGY');
 call add_external_database('MGI', 'Mouse Genome Informatics - mouse strains, alleles and genotypes; used for strain and genotype resolution.', 'https://www.informatics.jax.org/', 'https://www.informatics.jax.org/downloads/reports/', 'ONTOLOGY');

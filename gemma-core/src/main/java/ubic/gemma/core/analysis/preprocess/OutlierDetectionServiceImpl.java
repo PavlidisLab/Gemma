@@ -81,8 +81,34 @@ public class OutlierDetectionServiceImpl implements OutlierDetectionService {
         return details;
     }
 
+    /**
+     * Fewer samples than this are never called outliers: the quartiles come from too few correlations.
+     */
+    static final int MINIMUM_SAMPLES = 6;
+
+    /**
+     * A sample is only called an outlier if its median correlation is at least this far below the median of the
+     * samples' median correlations. Without it, a matrix whose correlations are all high and close together has its
+     * samples ranked and split on differences too small to matter (dataset 120894: sample medians between 0.944 and
+     * 0.978, 27 of 31 samples called). Chosen on 581 datasets against the curated outlier flags
+     * (analysis/2026-12-18_outlier_calibration in gemma-curation-agents-eval): precision 0.81 to 0.84, recall 0.86 to
+     * 0.79; on a disjoint set of 501 datasets 0.79 to 0.81 and 0.81 to 0.76.
+     */
+    static final double MINIMUM_MEDIAN_DEFICIT = 0.02;
+
+    /**
+     * If more than this fraction of the samples would be called outliers, none are: that is group structure, not
+     * outliers.
+     */
+    static final double MAXIMUM_OUTLIER_FRACTION = 0.5;
+
     @Override
     public Collection<OutlierDetails> identifyOutliersByMedianCorrelation( DoubleMatrix<BioAssay, BioAssay> cormat ) {
+
+        if ( cormat.rows() < MINIMUM_SAMPLES ) {
+            log.info( "Only " + cormat.rows() + " samples, not checking for outliers (minimum is " + MINIMUM_SAMPLES + ")." );
+            return new ArrayList<>();
+        }
 
         List<OutlierDetails> allSamples = new ArrayList<>();
         OutlierDetails sample;
@@ -141,11 +167,40 @@ public class OutlierDetectionServiceImpl implements OutlierDetectionService {
 
             numOutliers = outliers.size();
             OutlierDetectionServiceImpl.log.info( "Number of outliers after removing false positives: " + numOutliers );
-            OutlierDetectionServiceImpl.log.info( "Found " + numOutliers + " outlier(s)" );
+            outliers = this.removeSmallDeficits( allSamples, outliers );
+            if ( outliers.size() > MAXIMUM_OUTLIER_FRACTION * allSamples.size() ) {
+                log.info( "Not calling " + outliers.size() + " of " + allSamples.size() + " samples outliers: that is more than "
+                        + ( int ) ( MAXIMUM_OUTLIER_FRACTION * 100 ) + "% of them." );
+                outliers = new ArrayList<>();
+            }
+            OutlierDetectionServiceImpl.log.info( "Found " + outliers.size() + " outlier(s)" );
         }
 
         return outliers;
 
+    }
+
+    /**
+     * Drop outliers whose median correlation is less than {@link #MINIMUM_MEDIAN_DEFICIT} below the median of all
+     * samples' median correlations, and record the deficit on those that stay.
+     */
+    private List<OutlierDetails> removeSmallDeficits( List<OutlierDetails> allSamples, List<OutlierDetails> outliers ) {
+        double[] medians = allSamples.stream().mapToDouble( OutlierDetails::getMedianCorrelation ).sorted().toArray();
+        int n = medians.length;
+        double reference = n % 2 == 1 ? medians[n / 2] : ( medians[n / 2 - 1] + medians[n / 2] ) / 2.0;
+        List<OutlierDetails> kept = new ArrayList<>();
+        for ( OutlierDetails o : outliers ) {
+            double deficit = reference - o.getMedianCorrelation();
+            if ( deficit >= MINIMUM_MEDIAN_DEFICIT ) {
+                o.setMedianDeficit( deficit );
+                kept.add( o );
+            }
+        }
+        if ( kept.size() < outliers.size() ) {
+            log.info( ( outliers.size() - kept.size() ) + " candidate(s) dropped: median correlation less than "
+                    + MINIMUM_MEDIAN_DEFICIT + " below the median of " + reference + "." );
+        }
+        return kept;
     }
 
     /**

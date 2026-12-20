@@ -33,9 +33,12 @@ public interface BatchInfoPopulationService {
      *
      * @param  ee    the experiment
      * @param  force whether to force recomputation
+     * @return false if no batch information could be recorded because the batches could not be determined from the
+     *         FASTQ headers (singleton batches, or headers that are present but unusable); the reason is in the audit
+     *         trail. True otherwise, including when the experiment already had batch information.
      * @throws BatchInfoPopulationException describing the issue with populating batch information
      */
-    void fillBatchInformation( ExpressionExperiment ee, boolean force ) throws BatchInfoPopulationException;
+    boolean fillBatchInformation( ExpressionExperiment ee, boolean force ) throws BatchInfoPopulationException;
 
     /**
      * Set the path to use to resolve FASTQ headers.

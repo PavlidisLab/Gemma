@@ -97,7 +97,7 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
     // though the default Throwable.class declaration also matches.
     @AuditedOnError( value = BatchInformationMissingEvent.class, exception = BatchInfoMissingException.class )
     @AuditedOnError( value = FailedBatchInformationFetchingEvent.class )
-    public void fillBatchInformation( ExpressionExperiment ee, boolean force ) throws BatchInfoPopulationException {
+    public boolean fillBatchInformation( ExpressionExperiment ee, boolean force ) throws BatchInfoPopulationException {
 
         ee = expressionExperimentService.thawLite( ee );
 
@@ -107,13 +107,13 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
         if ( !needed ) {
             BatchInfoPopulationServiceImpl.log
                     .info( "Study already has batch information, or it is known to be unavailable; use 'force' to override" );
-            return;
+            return true;
         }
 
         Collection<File> files = null;
         try {
             if ( isRNASeq ) {
-                this.createBatchFactorFromFASTQHeaders( ee );
+                return this.createBatchFactorFromFASTQHeaders( ee );
             } else {
                 // microarray case
                 files = this.fetchRawDataFiles( ee );
@@ -121,6 +121,7 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
                     throw new BatchInfoMissingException( ee, "No file were found." );
                 }
                 this.getBatchDataFromRawFiles( ee, files );
+                return true;
             }
         } catch ( BatchInfoPopulationException e ) {
             // Re-throw verbatim (covers BatchInfoMissingException too). The
@@ -161,7 +162,7 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
     /**
      * Look for batch information and create a Factor for batch if there is more than one batch.
      */
-    private void createBatchFactorFromFASTQHeaders( ExpressionExperiment ee ) {
+    private boolean createBatchFactorFromFASTQHeaders( ExpressionExperiment ee ) {
         // Read and store header data.
         // map of sample ID to raw headers
         Map<String, String> rawHeaders;
@@ -190,11 +191,11 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
             // rethrow, otherwise the outer @AuditedOnError on
             // fillBatchInformation would also fire a Failed*Event.
             log.info( "Batches unable to be determined from headers: " + ee );
-            return;
+            return false;
         } catch ( SingletonBatchesException e ) {
             // Same as above: audit emitted by @AuditedOnError on the helper.
             log.info( "At least one singleton batch: " + ee + " " + e.getMessage() );
-            return;
+            return false;
         }
 
         removeBatchFactors( ee, existing );
@@ -211,6 +212,8 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
             }
         }
 
+
+        return true;
     }
 
     /**
@@ -275,16 +278,13 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
         if ( rawHeaders == null || rawHeaders.isEmpty() ) return null;
 
         for ( BioAssay ba : ee.getBioAssays() ) {
-            if ( ba.getAccession() == null ) {
-                throw new IllegalStateException( "There is no accession for " + ba );
-            }
-            String gsm = ba.getAccession().getAccession();
+            String key = findHeaderKey( ba, rawHeaders );
 
-            if ( !rawHeaders.containsKey( gsm ) ) {
+            if ( key == null ) {
                 throw new IllegalStateException( "There was no header information for " + ba );
             }
 
-            String h = rawHeaders.get( gsm );
+            String h = rawHeaders.get( key );
 
             if ( StringUtils.isBlank( h ) ) {
                 throw new IllegalStateException( "There was no header information for " + ba );
@@ -306,6 +306,27 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
         }
 
         return headers;
+    }
+
+    /**
+     * Find the entry of the header table that belongs to a sample. A sample with an accession (e.g. GSM) is matched on
+     * it; a sample without one (e.g. from a flat-file import) is matched on the name of its bioassay, then of its
+     * biomaterial. No accession is made up.
+     *
+     * @return the key into rawHeaders, or null if the sample has no entry
+     */
+    static String findHeaderKey( BioAssay ba, Map<String, String> rawHeaders ) {
+        if ( ba.getAccession() != null && rawHeaders.containsKey( ba.getAccession().getAccession() ) ) {
+            return ba.getAccession().getAccession();
+        }
+        if ( ba.getName() != null && rawHeaders.containsKey( ba.getName() ) ) {
+            return ba.getName();
+        }
+        if ( ba.getSampleUsed() != null && ba.getSampleUsed().getName() != null
+                && rawHeaders.containsKey( ba.getSampleUsed().getName() ) ) {
+            return ba.getSampleUsed().getName();
+        }
+        return null;
     }
 
     /**
@@ -364,9 +385,14 @@ public class BatchInfoPopulationServiceImpl implements BatchInfoPopulationServic
      * @return map of GEO id to headers, including the platform ID
      */
     private Map<String, String> readFastqHeaders( ExpressionExperiment ee ) throws IOException {
-        String accession = Objects.requireNonNull( ee.getAccession(), String.format( "%s does not have an accession", ee ) )
-                .getAccession();
-        Path headerFile = fastqHeadersDir.resolve( accession + FASTQHEADERSFILE_SUFFIX );
+        // GSE1234.fastq-headers-table.txt, or <shortName>.fastq-headers-table.txt for an experiment without an accession
+        Path headerFile = null;
+        if ( ee.getAccession() != null ) {
+            headerFile = fastqHeadersDir.resolve( ee.getAccession().getAccession() + FASTQHEADERSFILE_SUFFIX );
+        }
+        if ( headerFile == null || !Files.isReadable( headerFile ) ) {
+            headerFile = fastqHeadersDir.resolve( ee.getShortName() + FASTQHEADERSFILE_SUFFIX );
+        }
 
         if ( !Files.isReadable( headerFile ) ) {
             throw new IOException( "No header file for " + ee );

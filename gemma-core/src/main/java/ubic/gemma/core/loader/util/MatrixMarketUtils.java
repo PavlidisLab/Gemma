@@ -5,8 +5,12 @@ import no.uib.cipr.matrix.io.MatrixSize;
 import no.uib.cipr.matrix.io.MatrixVectorReader;
 import ubic.gemma.core.util.FileUtils;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.Reader;
+import java.io.StringReader;
+import java.util.regex.Pattern;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,9 +24,54 @@ public class MatrixMarketUtils {
 
     public static MatrixVectorReader readMatrixMarketFromPath( Path path ) throws IOException {
         if ( path.toString().endsWith( ".gz" ) ) {
-            return new MatrixVectorReader( new InputStreamReader( FileUtils.openCompressedFile( path ), StandardCharsets.UTF_8 ) );
+            return newMatrixVectorReader( new InputStreamReader( FileUtils.openCompressedFile( path ), StandardCharsets.UTF_8 ) );
         } else {
-            return new MatrixVectorReader( Files.newBufferedReader( path ) );
+            return newMatrixVectorReader( Files.newBufferedReader( path ) );
+        }
+    }
+
+    private static final Pattern INFINITY = Pattern.compile( "(?i)(?<![a-z0-9.])(?<sign>[+-]?)inf(?:inity)?(?![a-z0-9.])" );
+
+    /**
+     * Wrap a reader in a {@link MatrixVectorReader} that can read infinite values.
+     * <p>
+     * mtj's reader tokenizes with a {@link java.io.StreamTokenizer} in lower-case mode and then calls
+     * {@link Double#parseDouble(String)}, which only accepts the exact spelling {@code Infinity}, so
+     * {@code -Infinity} (log-transformed zeroes) fails with a {@link NumberFormatException}. Infinite values are
+     * rewritten to {@code 1e999}, which parses to infinity. {@code NaN} cannot be written as a number and is not
+     * supported.
+     */
+    public static MatrixVectorReader newMatrixVectorReader( Reader reader ) {
+        return new MatrixVectorReader( new InfinityRewritingReader( reader ) );
+    }
+
+    private static class InfinityRewritingReader extends Reader {
+        private final BufferedReader in;
+        private Reader current = new StringReader( "" );
+
+        private InfinityRewritingReader( Reader in ) {
+            this.in = in instanceof BufferedReader ? ( BufferedReader ) in : new BufferedReader( in );
+        }
+
+        @Override
+        public int read( char[] buf, int off, int len ) throws IOException {
+            int n;
+            while ( ( n = current.read( buf, off, len ) ) == -1 ) {
+                String line = in.readLine();
+                if ( line == null ) {
+                    return -1;
+                }
+                if ( !line.startsWith( "%" ) ) {
+                    line = INFINITY.matcher( line ).replaceAll( "${sign}1e999" );
+                }
+                current = new StringReader( line + "\n" );
+            }
+            return n;
+        }
+
+        @Override
+        public void close() throws IOException {
+            in.close();
         }
     }
 

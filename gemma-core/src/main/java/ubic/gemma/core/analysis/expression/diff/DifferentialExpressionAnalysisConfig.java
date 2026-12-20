@@ -19,6 +19,8 @@
 package ubic.gemma.core.analysis.expression.diff;
 
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 import org.springframework.util.Assert;
 import ubic.gemma.core.analysis.preprocess.filter.RepetitiveValuesFilter;
 import ubic.gemma.core.datastructure.matrix.ExpressionDataDoubleMatrix;
@@ -74,6 +76,15 @@ public class DifferentialExpressionAnalysisConfig {
      * @see #setContrastCoding(ExperimentalFactor, ContrastCoding)
      */
     private final Map<ExperimentalFactor, ContrastCoding> contrastCoding = new HashMap<>();
+
+    /**
+     * Whether the interaction column is built from centred factor columns, so that each main effect in an
+     * interaction model is the equal-weighted mean of its effect over the other factor's levels rather than its
+     * effect at the other factor's baseline. On by default.
+     *
+     * @see ubic.gemma.core.util.math.linearmodels.DesignMatrix#setCenterInteractions(boolean)
+     */
+    private boolean centerInteractions = true;
 
     private final Set<Set<ExperimentalFactor>> interactionsToInclude = new HashSet<>();
 
@@ -189,6 +200,18 @@ public class DifferentialExpressionAnalysisConfig {
     private Double minimumVariance = null;
 
     /**
+     * Raw counts of the experiment being analyzed, {@code null} if it has none. Used to exempt design elements that
+     * are expressed from the minimum variance filter. This is data rather than a setting: it is filled in for each
+     * experiment before the analysis runs.
+     *
+     * @see DifferentialExpressionAnalysisFilter#LOW_VARIANCE_EXEMPT_MEDIAN_COUNT
+     */
+    @Nullable
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ExpressionDataDoubleMatrix rawCounts = null;
+
+    /**
      * Whether to create archive files.
      */
     private boolean makeArchiveFile = true;
@@ -211,6 +234,7 @@ public class DifferentialExpressionAnalysisConfig {
         this.blockingFactors.addAll( baseConfig.getBlockingFactors() );
         this.estimateBlockingCorrelation = baseConfig.isEstimateBlockingCorrelation();
         this.interactionsToInclude.addAll( baseConfig.getInteractionsToInclude() );
+        this.centerInteractions = baseConfig.isCenterInteractions();
         this.persist = baseConfig.isPersist();
         this.deleteOtherAnalyses = baseConfig.isDeleteOtherAnalyses();
         this.subsetFactor = baseConfig.getSubsetFactor();
@@ -225,6 +249,7 @@ public class DifferentialExpressionAnalysisConfig {
         this.minimumNumberOfCellsPerSample = baseConfig.getMinimumNumberOfCellsPerSample();
         this.minimumNumberOfCellsPerGene = baseConfig.getMinimumNumberOfCellsPerGene();
         this.minimumVariance = baseConfig.getMinimumVariance();
+        this.rawCounts = baseConfig.getRawCounts();
     }
 
     /**
@@ -245,6 +270,14 @@ public class DifferentialExpressionAnalysisConfig {
      */
     public ContrastCoding getContrastCoding( ExperimentalFactor factor ) {
         return this.contrastCoding.getOrDefault( factor, ContrastCoding.TREATMENT );
+    }
+
+    public boolean isCenterInteractions() {
+        return centerInteractions;
+    }
+
+    public void setCenterInteractions( boolean centerInteractions ) {
+        this.centerInteractions = centerInteractions;
     }
 
     public void addFactorsToInclude( Collection<ExperimentalFactor> factors ) {

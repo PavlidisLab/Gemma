@@ -127,4 +127,16 @@ class NcbiGeneLoaderCliTest extends BaseCliTest5 {
         assertThat( report ).hasContent( "an earlier run" );
         verifyNoInteractions( geneWriteService, taxonService, entityLocator );
     }
+
+    @Test
+    @WithMockUser
+    void geneTakesNcbiGeneIds( @TempDir Path dir ) {
+        ubic.gemma.cli.util.test.Assertions.assertThat( cli.getObject() )
+                .withArguments( "-gene", "4535,MT-ND1", "-f", dir.toString(), "-taxon", "human" )
+                .fails()
+                .standardError()
+                .asString( StandardCharsets.UTF_8 )
+                .contains( "-gene takes NCBI gene IDs" );
+        verifyNoInteractions( geneWriteService, taxonService, entityLocator );
+    }
 }

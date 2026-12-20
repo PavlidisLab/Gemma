@@ -425,7 +425,15 @@ public class GeoConverterTest extends BaseIntegrationTest5 {
         DatasetCombiner datasetCombiner = new DatasetCombiner();
         GeoSampleCorrespondence correspondence = datasetCombiner.findGSECorrespondence( series );
         series.setSampleCorrespondence( correspondence );
-        Collection<ExpressionExperiment> result = this.gc.convert( series );
+        // this series mixes bulk and single-cell samples and five of them cannot be classified, so in AUTO mode the
+        // converter refuses (GeoAmbiguousAssayTypeException); this test is about converting it as one experiment
+        Collection<ExpressionExperiment> result;
+        try {
+            this.gc.setAssaySplitMode( GeoAssaySplitMode.OFF );
+            result = this.gc.convert( series );
+        } finally {
+            this.gc.setAssaySplitMode( GeoAssaySplitMode.AUTO );
+        }
         assertNotNull( result );
         Assertions.assertThat( result ).singleElement()
                 .satisfies( ee -> {

@@ -2,9 +2,18 @@ package ubic.gemma.core.analysis.expression.diff;
 
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.text.TextStringBuilder;
+import org.springframework.lang.Nullable;
+import org.springframework.util.Assert;
 import ubic.gemma.core.analysis.preprocess.filter.*;
 import ubic.gemma.core.datastructure.matrix.ExpressionDataDoubleMatrix;
 import ubic.gemma.model.common.quantitationtype.QuantitationTypeUtils;
+import ubic.gemma.model.expression.designElement.CompositeSequence;
+
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static ubic.gemma.core.analysis.preprocess.filter.ExpressionDataFilterUtils.getSamplesWithData;
 
@@ -22,6 +31,15 @@ public class DifferentialExpressionAnalysisFilter implements ExpressionDataFilte
     public static final int DEFAULT_MINIMUM_NUMBER_OF_SAMPLES_TO_APPLY_REPETITIVE_VALUES_FILTER = RepetitiveValuesFilter.DEFAULT_MINIMUM_NUMBER_OF_SAMPLES_TO_APPLY_FILTER;
     public static final double DEFAULT_MINIMUM_FRACTION_OF_UNIQUE_VALUES = RepetitiveValuesFilter.DEFAULT_MINIMUM_FRACTION_OF_UNIQUE_VALUES;
     public static final double DEFAULT_MINIMUM_VARIANCE = 1e-2;
+    /**
+     * Design elements with at least this median raw count across the analyzed samples are kept whatever their
+     * variance.
+     * <p>
+     * Quantile normalization gives a rank the same value in every sample, so a gene that is always among the most
+     * expressed ones can fall below the minimum variance while having thousands of reads. This does not apply to data
+     * without raw counts.
+     */
+    public static final double LOW_VARIANCE_EXEMPT_MEDIAN_COUNT = 10;
 
     public enum RepetitiveValuesFilterMode {
         AUTODETECT,
@@ -59,8 +77,11 @@ public class DifferentialExpressionAnalysisFilter implements ExpressionDataFilte
     private final MinimumCellsFilter minimumCellsFilter;
     private final RepetitiveValuesFilter repetitiveValuesFilter;
     private final LowVarianceFilter lowVarianceFilter;
+    @Nullable
+    private final ExpressionDataDoubleMatrix rawCounts;
 
     public DifferentialExpressionAnalysisFilter( DifferentialExpressionAnalysisConfig config ) {
+        rawCounts = config.getRawCounts();
         minimumCellsFilter = new MinimumCellsFilter();
         if ( config.getMinimumNumberOfCellsPerSample() != null ) {
             minimumCellsFilter.setMinimumNumberOfCellsPerSample( config.getMinimumNumberOfCellsPerSample() );
@@ -128,7 +149,7 @@ public class DifferentialExpressionAnalysisFilter implements ExpressionDataFilte
         }
 
         if ( QuantitationTypeUtils.isLog2cpm( dataMatrix.getQuantitationType() ) ) {
-            dataMatrix = lowVarianceFilter.filter( dataMatrix );
+            dataMatrix = filterLowVariance( dataMatrix );
             filterResult.setLowVarianceFilterApplied( true );
             filterResult.setDesignElementsAfterLowVariance( dataMatrix.rows() );
             if ( dataMatrix.rows() == 0 ) {
@@ -151,6 +172,51 @@ public class DifferentialExpressionAnalysisFilter implements ExpressionDataFilte
                 dataMatrix.getExpressionExperiment(), describeFilterResult( filterResult ) ) );
 
         return dataMatrix;
+    }
+
+    /**
+     * Apply the minimum variance filter, keeping the design elements that are expressed according to the raw counts.
+     */
+    private ExpressionDataDoubleMatrix filterLowVariance( ExpressionDataDoubleMatrix dataMatrix ) {
+        ExpressionDataDoubleMatrix filtered = lowVarianceFilter.filter( dataMatrix );
+        if ( rawCounts == null || filtered.rows() == dataMatrix.rows() ) {
+            return filtered;
+        }
+        // the samples of this matrix only: for a subset analysis, expression is judged within the subset
+        int[] countColumns = dataMatrix.getMatrix().getColNames().stream()
+                .mapToInt( rawCounts::getColumnIndex )
+                .filter( j -> j >= 0 )
+                .toArray();
+        Set<CompositeSequence> variable = new HashSet<>( filtered.getDesignElements() );
+        List<CompositeSequence> kept = dataMatrix.getDesignElements().stream()
+                .filter( de -> variable.contains( de ) || medianCount( de, countColumns ) >= LOW_VARIANCE_EXEMPT_MEDIAN_COUNT )
+                .collect( Collectors.toList() );
+        if ( kept.size() == filtered.rows() ) {
+            return filtered;
+        }
+        log.info( String.format( "Keeping %d design elements below the minimum variance that have a median raw count of at least %.0f.",
+                kept.size() - filtered.rows(), LOW_VARIANCE_EXEMPT_MEDIAN_COUNT ) );
+        return dataMatrix.sliceRows( kept );
+    }
+
+    /**
+     * @return the median raw count of a design element, or {@link Double#NaN} if it has no counts
+     */
+    private double medianCount( CompositeSequence designElement, int[] columns ) {
+        Assert.state( rawCounts != null, "There are no raw counts." );
+        int row = rawCounts.getRowIndex( designElement );
+        if ( row < 0 ) {
+            return Double.NaN;
+        }
+        double[] counts = Arrays.stream( columns )
+                .mapToDouble( j -> rawCounts.getAsDouble( row, j ) )
+                .filter( v -> !Double.isNaN( v ) )
+                .sorted()
+                .toArray();
+        if ( counts.length == 0 ) {
+            return Double.NaN;
+        }
+        return ( counts[( counts.length - 1 ) / 2] + counts[counts.length / 2] ) / 2;
     }
 
     public String describeFilterResult( DifferentialExpressionAnalysisFilterResult filterResult ) {

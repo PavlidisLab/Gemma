@@ -76,6 +76,17 @@ public interface GeoConverter extends Converter<GeoData, Identifiable> {
     void setSplitByPlatform( boolean splitByPlatform );
 
     /**
+     * Set how a series with both bulk and single-cell samples is split. The default is {@link GeoAssaySplitMode#AUTO}.
+     */
+    void setAssaySplitMode( GeoAssaySplitMode assaySplitMode );
+
+    /**
+     * GEO accessions of the experiments that the last conversion produced by splitting a series by assay type, such as
+     * GSE1.1 and GSE1.2.
+     */
+    Collection<String> getAssaySplitAccessions();
+
+    /**
      * @param forceConvertElements Set the behaviour when a platform that normally would not be loaded in detail is
      *        encountered, such as an Exon
      *        array.

@@ -27,6 +27,8 @@ public abstract class AbstractGeneIdentifierBasedDesignElementMapper<K> implemen
     private class StatefulDesignElementMapper implements StatefulEntityMapper<CompositeSequence> {
 
         private final Map<K, CompositeSequence> elementsMapping;
+        /** Identifiers that belong to more than one design element, when this mapper refuses them. */
+        private final Set<K> ambiguous = new HashSet<>();
 
         private StatefulDesignElementMapper( Collection<CompositeSequence> designElements ) {
             Map<K, CompositeSequence> elementsMapping = new HashMap<>();
@@ -37,10 +39,14 @@ public abstract class AbstractGeneIdentifierBasedDesignElementMapper<K> implemen
                 for ( Gene g : cs2g.get( cs ) ) {
                     K id = getIdentifier( g );
                     if ( id != null ) {
-                        elementsMapping.putIfAbsent( id, cs );
+                        CompositeSequence previous = elementsMapping.putIfAbsent( id, cs );
+                        if ( previous != null && !previous.equals( cs ) && refuseAmbiguousIdentifiers() ) {
+                            ambiguous.add( id );
+                        }
                     }
                 }
             }
+            elementsMapping.keySet().removeAll( ambiguous );
             this.elementsMapping = elementsMapping;
         }
 
@@ -53,6 +59,12 @@ public abstract class AbstractGeneIdentifierBasedDesignElementMapper<K> implemen
         public boolean contains( String geneIdentifier ) {
             K id = processIdentifier( geneIdentifier );
             return id != null && elementsMapping.containsKey( id );
+        }
+
+        @Override
+        public boolean isAmbiguous( String geneIdentifier ) {
+            K id = processIdentifier( geneIdentifier );
+            return id != null && ambiguous.contains( id );
         }
 
         @Override
@@ -124,6 +136,14 @@ public abstract class AbstractGeneIdentifierBasedDesignElementMapper<K> implemen
     @Override
     public String toString() {
         return getName();
+    }
+
+    /**
+     * Whether an identifier shared by more than one design element is left unmapped, as opposed to going to the first
+     * one found. Mappers for identifiers that are not unique by definition, such as symbols, should refuse them.
+     */
+    protected boolean refuseAmbiguousIdentifiers() {
+        return false;
     }
 
     /**

@@ -2,6 +2,7 @@ package ubic.gemma.core.loader.expression;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
 import ubic.gemma.core.analysis.preprocess.PreprocessingException;
 import ubic.gemma.core.analysis.preprocess.PreprocessorService;
@@ -120,6 +121,38 @@ public class DataUpdaterImplTest {
     }
 
     @Test
+    public void testReplaceDataRetriesPostprocessingAfterADeadlock() {
+        dataUpdater.postprocessRetryDelayMillis = 0;
+        doThrow( new PreprocessingException( ee, "failed", new org.springframework.dao.CannotAcquireLockException( "Deadlock found" ) ) )
+                .doNothing().when( preprocessorService ).process( ee );
+
+        dataUpdater.replaceData( ee, platform, doubleQt( "test data" ), matrix( "gene1", "gene2" ) );
+
+        verify( preprocessorService, times( 2 ) ).process( ee );
+    }
+
+    @Test
+    public void testReplaceDataGivesUpOnPersistentDeadlocks() {
+        dataUpdater.postprocessRetryDelayMillis = 0;
+        doThrow( new PreprocessingException( ee, "failed", new org.springframework.dao.CannotAcquireLockException( "Deadlock found" ) ) )
+                .when( preprocessorService ).process( ee );
+
+        assertThatThrownBy( () -> dataUpdater.replaceData( ee, platform, doubleQt( "test data" ), matrix( "gene1", "gene2" ) ) )
+                .isInstanceOf( RawDataPostprocessingException.class );
+        verify( preprocessorService, times( 3 ) ).process( ee );
+    }
+
+    @Test
+    public void testReplaceDataDoesNotRetryOtherPostprocessingFailures() {
+        dataUpdater.postprocessRetryDelayMillis = 0;
+        doThrow( new PreprocessingException( ee, "PCA failed" ) ).when( preprocessorService ).process( ee );
+
+        assertThatThrownBy( () -> dataUpdater.replaceData( ee, platform, doubleQt( "test data" ), matrix( "gene1", "gene2" ) ) )
+                .isInstanceOf( RawDataPostprocessingException.class );
+        verify( preprocessorService, times( 1 ) ).process( ee );
+    }
+
+    @Test
     public void testAddCountDataStillStoresTheCountsWhenPostprocessingTheLog2cpmFails() {
         doThrow( new PreprocessingException( ee, "PCA failed" ) ).when( preprocessorService ).process( ee );
 
@@ -133,6 +166,19 @@ public class DataUpdaterImplTest {
         verify( self ).addData( same( ee ), same( platform ), argThat( ( ExpressionDataDoubleMatrix m ) ->
                 m.getQuantitationTypes().iterator().next().getType() == StandardQuantitationType.COUNT ) );
         verify( bioAssayService, times( 3 ) ).update( any( BioAssay.class ) );
+    }
+
+    /**
+     * Post-processing redoes the differential expression analyses, which read the counts.
+     */
+    @Test
+    public void testAddCountDataStoresTheCountsBeforePostprocessing() {
+        dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, Collections.emptyMap(), false );
+
+        InOrder order = inOrder( experimentService, self, preprocessorService );
+        order.verify( experimentService ).replaceAllRawDataVectors( same( ee ), anyCollection() );
+        order.verify( self ).addData( same( ee ), same( platform ), any() );
+        order.verify( preprocessorService ).process( ee );
     }
 
     @Test

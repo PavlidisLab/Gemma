@@ -176,6 +176,41 @@ public class TsvUtils {
         }
     }
 
+    /**
+     * Format a p-value with six significant digits.
+     * <p>
+     * {@link #format(double)} keeps four decimal places, so every p-value between 1e-4 and 1e-3 carries one to three
+     * significant digits and a ranking by the printed values ties and reorders. A p-value has no use for the
+     * fixed-decimal rounding that suits coefficients.
+     *
+     * @return an empty string if null or NaN, inf/-inf if infinite, otherwise the value in plain notation, or in
+     * scientific notation below 1e-3
+     */
+    public static String formatPvalue( @Nullable Double d ) {
+        if ( d == null ) {
+            return NA;
+        }
+        return formatPvalue( d.doubleValue() );
+    }
+
+    public static String formatPvalue( double d ) {
+        if ( Double.isNaN( d ) || Double.isInfinite( d ) ) {
+            return format( d );
+        }
+        if ( d == 0.0 ) {
+            return "0.0";
+        }
+        if ( Math.abs( d ) < 1e-3 ) {
+            // %.5e is six significant digits; trim trailing zeros of the mantissa
+            String[] parts = String.format( Locale.ROOT, "%.5e", d ).split( "e" );
+            String mantissa = parts[0].contains( "." ) ? parts[0].replaceAll( "0+$", "" ).replaceAll( "\\.$", "" ) : parts[0];
+            return mantissa + "E" + Integer.parseInt( parts[1] );
+        }
+        String plain = java.math.BigDecimal.valueOf( d ).round( new java.math.MathContext( 6, RoundingMode.HALF_UP ) )
+                .stripTrailingZeros().toPlainString();
+        return plain.contains( "." ) ? plain : plain + ".0";
+    }
+
     public static String format( double d ) {
         if ( d == 0.0 ) {
             return "0.0";

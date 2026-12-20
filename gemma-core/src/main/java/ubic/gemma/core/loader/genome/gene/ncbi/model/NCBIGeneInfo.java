@@ -2,6 +2,7 @@ package ubic.gemma.core.loader.genome.gene.ncbi.model;
 
 import lombok.AccessLevel;
 import lombok.Getter;
+import javax.annotation.Nullable;
 import lombok.Setter;
 import org.apache.commons.lang3.StringUtils;
 
@@ -82,6 +83,14 @@ public class NCBIGeneInfo {
     private String mapLocation;
     private String description;
     private GeneType geneType;
+    /**
+     * Symbol and full name from the nomenclature authority (gene_info columns 11 and 12), null when NCBI has none. They
+     * differ from the default symbol and description for some genes, e.g. MT-ND1 against ND1 for a mitochondrial gene.
+     */
+    @Nullable
+    private String authoritySymbol;
+    @Nullable
+    private String authorityName;
     private boolean symbolIsFromAuthority;
     private boolean nameIsFromAuthority;
     private NomenclatureStatus nomenclatureStatus;

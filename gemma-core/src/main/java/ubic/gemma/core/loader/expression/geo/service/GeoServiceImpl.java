@@ -35,6 +35,7 @@ import ubic.gemma.core.analysis.report.ExpressionExperimentReportService;
 import ubic.gemma.core.loader.entrez.pubmed.PubMedSearch;
 import ubic.gemma.core.loader.expression.geo.*;
 import ubic.gemma.core.loader.expression.geo.fetcher2.GeoFetcher;
+import ubic.gemma.core.loader.expression.geo.GeoAssaySplitMode;
 import ubic.gemma.core.loader.expression.geo.model.*;
 import ubic.gemma.core.loader.util.ftp.FTPClientFactory;
 import ubic.gemma.core.util.SimpleRetryPolicy;
@@ -51,6 +52,8 @@ import ubic.gemma.persistence.service.common.description.PublicationAssociationS
 import ubic.gemma.model.common.description.Characteristic;
 import ubic.gemma.model.common.description.CharacteristicUtils;
 import ubic.gemma.model.common.description.DatabaseEntry;
+import ubic.gemma.model.common.description.DatabaseType;
+import ubic.gemma.model.common.description.ExternalDatabase;
 import ubic.gemma.model.common.description.ExternalDatabases;
 import ubic.gemma.model.common.description.PublicationAssociation;
 import ubic.gemma.model.common.description.PublicationAssociationRole;
@@ -76,6 +79,9 @@ import ubic.gemma.persistence.service.genome.taxon.TaxonService;
 import org.springframework.lang.Nullable;
 import java.io.File;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static java.util.Objects.requireNonNull;
 
@@ -86,6 +92,8 @@ import static java.util.Objects.requireNonNull;
  */
 @Component
 public class GeoServiceImpl implements GeoService, InitializingBean {
+
+    private static final Pattern BIOPROJECT_ACCESSION = Pattern.compile( "PRJ(NA|EB|DB)\\d+" );
 
     static final Log log = LogFactory.getLog( GeoServiceImpl.class );
     @Autowired
@@ -146,6 +154,8 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
 
     @Value("${geo.minimumSamplesToLoad}")
     private int minimumSampleCountToLoad;
+    @Value("${geo.defaultTaxa}")
+    private String defaultTaxa;
     @Value("${entrez.efetch.apikey}")
     private String ncbiApiKey;
     @Value("${geo.local.datafile.basepath}")
@@ -248,6 +258,28 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
     @Nullable
     public Collection<?> fetchAndLoad( String geoAccession, boolean loadPlatformOnly, boolean doSampleMatching,
             boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport ) {
+        return self.fetchAndLoad( geoAccession, loadPlatformOnly, doSampleMatching, splitByPlatform, allowSuperSeriesImport,
+                allowSubSeriesImport, GeoAssaySplitMode.AUTO );
+    }
+
+    /** See the 6-arg overload for why this is {@code Propagation.NEVER} and routes through {@link #self}. */
+    @Override
+    @Transactional(propagation = Propagation.NEVER)
+    @Nullable
+    public Collection<?> fetchAndLoad( String geoAccession, boolean loadPlatformOnly, boolean doSampleMatching,
+            boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode ) {
+        return self.fetchAndLoad( geoAccession, loadPlatformOnly, doSampleMatching, splitByPlatform, allowSuperSeriesImport,
+                allowSubSeriesImport, assaySplitMode, Collections.emptySet() );
+    }
+
+    /** See the 6-arg overload for why this is {@code Propagation.NEVER} and routes through {@link #self}. */
+    @Override
+    @Transactional(propagation = Propagation.NEVER)
+    @Nullable
+    public Collection<?> fetchAndLoad( String geoAccession, boolean loadPlatformOnly, boolean doSampleMatching,
+            boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode, Collection<String> additionalTaxa ) {
 
         if ( expressionExperimentService.isBlackListed( geoAccession ) ) {
             throw new IllegalArgumentException( "Entity with accession " + geoAccession + " is blacklisted" );
@@ -278,7 +310,7 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
         }
         GeoServiceImpl.log.debug( "Generated GEO domain objects for " + geoAccession );
 
-        return self.convertAndPersist( parseResult, doSampleMatching, splitByPlatform, allowSuperSeriesImport, allowSubSeriesImport );
+        return self.convertAndPersist( parseResult, doSampleMatching, splitByPlatform, allowSuperSeriesImport, allowSubSeriesImport, assaySplitMode, additionalTaxa );
     }
 
     @Override
@@ -312,6 +344,26 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
     @Nullable
     public Collection<?> convertAndPersist( Collection<? extends GeoData> parseResult, boolean doSampleMatching,
             boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport ) {
+        return self.convertAndPersist( parseResult, doSampleMatching, splitByPlatform, allowSuperSeriesImport,
+                allowSubSeriesImport, GeoAssaySplitMode.AUTO );
+    }
+
+    @Override
+    @Transactional
+    @Nullable
+    public Collection<?> convertAndPersist( Collection<? extends GeoData> parseResult, boolean doSampleMatching,
+            boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode ) {
+        return self.convertAndPersist( parseResult, doSampleMatching, splitByPlatform, allowSuperSeriesImport,
+                allowSubSeriesImport, assaySplitMode, Collections.emptySet() );
+    }
+
+    @Override
+    @Transactional
+    @Nullable
+    public Collection<?> convertAndPersist( Collection<? extends GeoData> parseResult, boolean doSampleMatching,
+            boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode, Collection<String> additionalTaxa ) {
         /*
          * We do this to get a fresh instantiation of GeoConverter (prototype scope)
          */
@@ -355,17 +407,19 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
 
         this.matchToExistingPlatforms( geoConverter, series, c );
 
-        this.checkForSupportedTaxa( series );
+        this.checkForSupportedTaxa( series, additionalTaxa );
+        this.checkForExistingBioProject( series );
         this.checkSamplesAreNew( series );
 
         this.getSubSeriesInformation( series );
 
         geoConverter.clear();
         geoConverter.setSplitByPlatform( splitByPlatform );
+        geoConverter.setAssaySplitMode( assaySplitMode );
 
         Collection<ExpressionExperiment> result = geoConverter.convert( series );
 
-        this.check( result );
+        result = this.check( result, geoConverter.getAssaySplitAccessions() );
 
         this.getPubMedInfo( result );
 
@@ -783,18 +837,43 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
         return self.fetchAndLoad( accession, loadPlatformOnly, doSampleMatching, splitByPlatform );
     }
 
-    private void check( Collection<ExpressionExperiment> result ) {
-        for ( ExpressionExperiment expressionExperiment : result ) {
-            this.check( expressionExperiment );
+    /**
+     * @param assaySplitAccessions accessions of the experiments that are one assay type of a split series; they are
+     *                             loaded whatever their size so that no part of the series is lost
+     */
+    private Collection<ExpressionExperiment> check( Collection<ExpressionExperiment> result, Collection<String> assaySplitAccessions ) {
+        if ( result.size() < 2 ) {
+            for ( ExpressionExperiment expressionExperiment : result ) {
+                this.check( expressionExperiment, assaySplitAccessions.contains( expressionExperiment.getShortName() ) );
+            }
+            return result;
         }
+        // A split series: a part with too few samples is left out, and the series fails only if none is left.
+        Collection<ExpressionExperiment> kept = new ArrayList<>( result.size() );
+        IllegalStateException firstFailure = null;
+        for ( ExpressionExperiment expressionExperiment : result ) {
+            try {
+                this.check( expressionExperiment, assaySplitAccessions.contains( expressionExperiment.getShortName() ) );
+                kept.add( expressionExperiment );
+            } catch ( IllegalStateException e ) {
+                if ( firstFailure == null ) {
+                    firstFailure = e;
+                }
+                log.warn( "Leaving out a part of the split series: " + e.getMessage() );
+            }
+        }
+        if ( kept.isEmpty() ) {
+            throw firstFailure;
+        }
+        return kept;
     }
 
-    private void check( ExpressionExperiment ee ) {
+    private void check( ExpressionExperiment ee, boolean assaySplitPart ) {
         if ( ee.getBioAssays().isEmpty() ) {
             throw new IllegalStateException( "Experiment has no bioassays " + ee.getShortName() );
         }
 
-        if ( ee.getBioAssays().size() < minimumSampleCountToLoad ) {
+        if ( !assaySplitPart && ee.getBioAssays().size() < minimumSampleCountToLoad ) {
             throw new IllegalStateException( "Experiment has too few bioassays "
                     + ee.getShortName() + ", has " + ee.getBioAssays().size() + ", minimum is  " + minimumSampleCountToLoad );
         }
@@ -822,14 +901,36 @@ public class GeoServiceImpl implements GeoService, InitializingBean {
         }
     }
 
-    private void checkForSupportedTaxa( GeoSeries series ) {
+    /**
+     * A study loaded from SRA is known by its BioProject, which GEO lists among the series relations.
+     */
+    private void checkForExistingBioProject( GeoSeries series ) {
+        for ( String value : series.getRelations().values().stream().flatMap( Collection::stream ).collect( Collectors.toList() ) ) {
+            Matcher m = BIOPROJECT_ACCESSION.matcher( value );
+            if ( m.find() ) {
+                DatabaseEntry entry = DatabaseEntry.Factory.newInstance( m.group(),
+                        ExternalDatabase.Factory.newInstance( ExternalDatabases.BIOPROJECT, DatabaseType.EXPRESSION ) );
+                this.checkForExisting( Collections.singleton( entry ) );
+            }
+        }
+    }
+
+    private void checkForSupportedTaxa( GeoSeries series, Collection<String> additionalTaxa ) {
         Collection<GeoSample> toSkip = new HashSet<>();
         Collection<String> unsupportedTaxa = new HashSet<>();
+        Set<String> allowed = new HashSet<>();
+        for ( String t : StringUtils.split( defaultTaxa, ',' ) ) {
+            allowed.add( t.trim().toLowerCase( Locale.ROOT ) );
+        }
+        for ( String t : additionalTaxa ) {
+            allowed.add( t.trim().toLowerCase( Locale.ROOT ) );
+        }
 
         for ( GeoSample sample : series.getSamples() ) {
 
             // the GEO sample organism is the binomial e.g. Mus musculus, hopefully this is consistent
-            if ( taxonService.findByScientificName( sample.getOrganism() ) == null ) {
+            if ( sample.getOrganism() == null || !allowed.contains( sample.getOrganism().trim().toLowerCase( Locale.ROOT ) )
+                    || taxonService.findByScientificName( sample.getOrganism() ) == null ) {
                 toSkip.add( sample );
                 unsupportedTaxa.add( sample.getOrganism() );
             }

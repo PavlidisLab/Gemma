@@ -145,6 +145,9 @@ public class OntologyServiceTest extends BaseTest5 {
     private ObiService obiService;
 
     @Autowired
+    private ExperimentalFactorOntologyService experimentalFactorOntologyService;
+
+    @Autowired
     private CellosaurusOntologyService cellosaurusOntologyService;
 
     @Autowired
@@ -164,7 +167,7 @@ public class OntologyServiceTest extends BaseTest5 {
         // characteristicReadService belongs here too: it was the one collaborator left holding
         // invocations across tests, so a `never()` verification against it reported the PREVIOUS
         // test's call and failed on test order rather than on behaviour.
-        reset( chebiOntologyService, obiService, cellosaurusOntologyService, searchService,
+        reset( experimentalFactorOntologyService, chebiOntologyService, obiService, cellosaurusOntologyService, searchService,
                 characteristicReadService );
     }
 
@@ -942,5 +945,32 @@ public class OntologyServiceTest extends BaseTest5 {
         assertEquals( "correct label", statement.getValue() );
         verify( characteristicService ).update( same( statement ) );
         verify( characteristicService, never() ).update( same( upToDate ) );
+    }
+
+    /**
+     * The "disease" category is MONDO_0000001. It used to be EFO_0000408, which EFO obsoleted and loads as
+     * "obsolete_disease", so no lookup by the label "disease" found it (importDesign: "No term matches 'disease'").
+     */
+    @Test
+    public void testDiseaseCategoryIsTheMondoTerm() {
+        when( experimentalFactorOntologyService.isOntologyLoaded() ).thenReturn( false );
+        assertTrue( ontologyService.getCategoryTerms().stream()
+                .anyMatch( t -> "http://purl.obolibrary.org/obo/MONDO_0000001".equals( t.getUri() ) && "disease".equals( t.getLabel() ) ) );
+        // the retired EFO term stays listed, labelled "disease", while existing annotations still use it
+        assertTrue( ontologyService.getCategoryTerms().stream()
+                .anyMatch( t -> "http://www.ebi.ac.uk/efo/EFO_0000408".equals( t.getUri() ) && "disease".equals( t.getLabel() ) ) );
+    }
+
+    /** EFO loads EFO_0000408 as "obsolete_disease"; that must not replace the list's label for it. */
+    @Test
+    public void testObsoleteEfoTermDoesNotReplaceTheCategoryLabel() {
+        String uri = "http://www.ebi.ac.uk/efo/EFO_0000408";
+        OntologyTerm obsolete = mock( OntologyTerm.class );
+        when( obsolete.getUri() ).thenReturn( uri );
+        when( obsolete.getLabel() ).thenReturn( "obsolete_disease" );
+        when( obsolete.isObsolete() ).thenReturn( true );
+        when( experimentalFactorOntologyService.isOntologyLoaded() ).thenReturn( true );
+        when( experimentalFactorOntologyService.getTerm( uri ) ).thenReturn( obsolete );
+        assertTrue( ontologyService.getCategoryTerms().stream().noneMatch( t -> "obsolete_disease".equals( t.getLabel() ) ) );
     }
 }

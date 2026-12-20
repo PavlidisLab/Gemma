@@ -17,6 +17,7 @@ package ubic.gemma.core.loader.expression.geo.service;
 import lombok.Builder;
 import org.springframework.lang.Nullable;
 import org.springframework.transaction.annotation.Transactional;
+import ubic.gemma.core.loader.expression.geo.GeoAssaySplitMode;
 import ubic.gemma.core.loader.expression.geo.GeoDomainObjectGenerator;
 import ubic.gemma.core.loader.expression.geo.model.GeoData;
 import ubic.gemma.model.expression.arrayDesign.ArrayDesign;
@@ -66,6 +67,25 @@ public interface GeoService {
             boolean splitIncompatiblePlatforms, boolean allowSuperSeriesImport, boolean allowSubSeriesImport );
 
     /**
+     * @param assaySplitMode how a series with both bulk and single-cell samples is split
+     * @see #fetchAndLoad(String, boolean, boolean, boolean, boolean, boolean)
+     */
+    @Nullable
+    Collection<?> fetchAndLoad( String geoAccession, boolean loadPlatformOnly, boolean doSampleMatching,
+            boolean splitIncompatiblePlatforms, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode );
+
+    /**
+     * @param additionalTaxa scientific names loaded in addition to the default taxa ({@code geo.defaultTaxa}); samples
+     *                       of any other taxon are skipped, and a series with none left is refused
+     * @see #fetchAndLoad(String, boolean, boolean, boolean, boolean, boolean, GeoAssaySplitMode)
+     */
+    @Nullable
+    Collection<?> fetchAndLoad( String geoAccession, boolean loadPlatformOnly, boolean doSampleMatching,
+            boolean splitIncompatiblePlatforms, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode, Collection<String> additionalTaxa );
+
+    /**
      * Convert already-fetched platform data and persist the resulting array designs.
      * <p>
      * 🛑 Not meant to be called directly — it exists so {@link #fetchAndLoad}, which is
@@ -88,6 +108,26 @@ public interface GeoService {
     @Transactional
     Collection<?> convertAndPersist( Collection<? extends GeoData> parseResult, boolean doSampleMatching,
             boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport );
+
+    /**
+     * @param assaySplitMode how a series with both bulk and single-cell samples is split
+     * @see #convertAndPersist(Collection, boolean, boolean, boolean, boolean)
+     */
+    @Nullable
+    @Transactional
+    Collection<?> convertAndPersist( Collection<? extends GeoData> parseResult, boolean doSampleMatching,
+            boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode );
+
+    /**
+     * @param additionalTaxa scientific names loaded in addition to the default taxa
+     * @see #fetchAndLoad(String, boolean, boolean, boolean, boolean, boolean, GeoAssaySplitMode, Collection)
+     */
+    @Nullable
+    @Transactional
+    Collection<?> convertAndPersist( Collection<? extends GeoData> parseResult, boolean doSampleMatching,
+            boolean splitByPlatform, boolean allowSuperSeriesImport, boolean allowSubSeriesImport,
+            GeoAssaySplitMode assaySplitMode, Collection<String> additionalTaxa );
 
     /**
      * Refetch and reprocess the GEO series, updating select information. Currently only implemented for experiments (GSEs)
