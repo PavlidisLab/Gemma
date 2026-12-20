@@ -29,6 +29,7 @@ import ubic.gemma.core.ontology.model.OntologyTerm;
 import ubic.gemma.core.datastructure.matrix.io.ExpressionDataWriterUtils;
 import ubic.gemma.core.ontology.OntologyService;
 import ubic.gemma.model.association.GOEvidenceCode;
+import ubic.gemma.model.common.description.Categories;
 import ubic.gemma.model.common.description.Characteristic;
 import ubic.gemma.model.common.measurement.Measurement;
 import ubic.gemma.model.common.measurement.MeasurementType;
@@ -66,7 +67,6 @@ public class ExperimentalDesignImporterImpl implements ExperimentalDesignImporte
      * The details of a factor line, e.g. {@code Category=biological sex Type=Categorical}. The category may contain
      * spaces (it is an ontology label) or underscores standing in for them.
      */
-    private static final String TRANSITIONAL_DISEASE_CATEGORY_URI = "http://www.ebi.ac.uk/efo/EFO_0000408";
     private static final Pattern FACTOR_DETAILS = Pattern.compile( "Category=(.+?)\\s+Type=(\\S+)" );
 
     @Autowired
@@ -618,9 +618,8 @@ public class ExperimentalDesignImporterImpl implements ExperimentalDesignImporte
                     // if EFO is loaded, the "sex" term is actually named "biological sex"
                     || ( "biological sex".equalsIgnoreCase( to.getLabel() ) && "sex".equalsIgnoreCase( lookup ) ) ) {
                 t = to;
-                // "disease" is listed under both EFO's retired term and MONDO's during the transition; existing
-                // annotations and the curation agents use EFO's, so use that until the data is migrated
-                if ( TRANSITIONAL_DISEASE_CATEGORY_URI.equals( to.getUri() ) ) {
+                // "disease" is also still listed under EFO's retired term, for existing annotations; use MONDO's
+                if ( Categories.DISEASE.getCategoryUri().equals( to.getUri() ) ) {
                     break;
                 }
             }

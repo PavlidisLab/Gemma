@@ -2748,7 +2748,7 @@ public class GeoConverterImpl implements GeoConverter {
             uri = "http://www.ebi.ac.uk/efo/EFO_0000399";
             term = "developmental stage";
         } else if ( varType.equals( VariableType.diseaseState ) ) {
-            uri = "http://www.ebi.ac.uk/efo/EFO_0000408";
+            uri = "http://purl.obolibrary.org/obo/MONDO_0000001";
             term = "disease";
         } else if ( varType.equals( VariableType.dose ) ) {
             uri = "http://www.ebi.ac.uk/efo/EFO_0000428";

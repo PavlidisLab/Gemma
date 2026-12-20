@@ -229,7 +229,7 @@ class OntologyRelationProducerImplTest {
         assertThat( r.getPredicateUri() ).isEqualTo( DERIVES_FROM_PATIENT_HAVING_DISEASE );
         assertThat( r.getObjectValue() ).isEqualTo( "breast adenocarcinoma" );
         assertThat( r.getObjectValueUri() ).isEqualTo( MONDO_BREAST_ADENOCARCINOMA );
-        assertThat( r.getObjectCategoryUri() ).isEqualTo( "http://www.ebi.ac.uk/efo/EFO_0000408" );
+        assertThat( r.getObjectCategoryUri() ).isEqualTo( "http://purl.obolibrary.org/obo/MONDO_0000001" );
         assertThat( r.getBasis() ).isEqualTo( AnnotationRelationBasis.ONTOLOGY );
         assertThat( r.getSource() ).isEqualTo( "CLO" );
         assertThat( r.getSourceVersion() ).isEqualTo( "2026-06-19" );
@@ -512,7 +512,7 @@ class OntologyRelationProducerImplTest {
         assertThat( r.getObjectValueUri() ).isEqualTo( ANTINEOPLASTIC_AGENT );
         assertThat( r.getObjectCategory() ).isEqualTo( "role" );
         assertThat( r.getObjectCategoryUri() ).isEqualTo( OBO + "CHEBI_50906" );
-        assertThat( r.getObjectCategoryUri() ).isNotEqualTo( "http://www.ebi.ac.uk/efo/EFO_0000408" );
+        assertThat( r.getObjectCategoryUri() ).isNotEqualTo( "http://purl.obolibrary.org/obo/MONDO_0000001" );
         assertThat( r.getSource() ).isEqualTo( "CHEBI" );
         assertThat( r.getSourceVersion() ).isEqualTo( "254" );
     }
