@@ -350,7 +350,7 @@ public class AnalysisResultSetsWebServiceTest extends BaseJerseyIntegrationTest5
                             "gene_official_name", "pvalue", "corrected_pvalue", "rank" );
                     CSVRecord record = reader.iterator().next();
                     assertEquals( "1.0", record.get( "pvalue" ) );
-                    assertEquals( "0.0001", record.get( "corrected_pvalue" ) );
+                    assertEquals( "1E-4", record.get( "corrected_pvalue" ) );
                     // rank is null, it should appear as an empty string
                     assertEquals( "", record.get( "rank" ) );
                 } );
