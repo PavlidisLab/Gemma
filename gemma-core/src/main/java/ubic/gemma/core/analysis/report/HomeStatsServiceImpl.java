@@ -49,6 +49,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -254,9 +255,13 @@ public class HomeStatsServiceImpl implements HomeStatsService, InitializingBean 
 
         Filters empty = Filters.empty();
 
+        // Everything below that reaches into experiments with its own query is restricted to these ids, which the
+        // anonymous context makes the public ones. Those queries get no ACL filtering of their own.
+        Collection<Long> publicEeIds = expressionExperimentService.loadIdsWithCache( Filters.empty(), null );
+
         stats.setDatasetCount( expressionExperimentService.countWithCache( empty, null ) );
         stats.setPlatformCount( arrayDesignService.count( empty ) );
-        stats.setSampleCount( countRootBioMaterials() );
+        stats.setSampleCount( countRootBioMaterials( publicEeIds ) );
         stats.setGeneCount( geneService.countAll() );
 
         // Taxon breakdown — already ACL-aware via the underlying ee2c/ee2ad query plumbing.
@@ -342,11 +347,8 @@ public class HomeStatsServiceImpl implements HomeStatsService, InitializingBean 
                 .collect( Collectors.toList() );
         stats.setCategoryDistribution( categoryDistribution );
 
-        // Single-cell experiment count — distinct EEs that have at least one SingleCellDimension
-        // recorded. Counted against the full SCD link table without ACL filtering: an EE either
-        // is or is not single-cell; the public/private partition only matters when surfacing
-        // the EE itself, not when measuring corpus shape.
-        stats.setSingleCellCount( singleCellDimensionExperimentDao.countDistinctExperiments() );
+        // Single-cell experiment count — public EEs with at least one SingleCellDimension recorded.
+        stats.setSingleCellCount( countSingleCellExperiments( publicEeIds ) );
 
         // DEA result-set count — the per-contrast output unit. Uses the existing filterable count;
         // FilteringService.count applies the ACL EXISTS clause on the underlying EE so the number
@@ -355,45 +357,41 @@ public class HomeStatsServiceImpl implements HomeStatsService, InitializingBean 
 
         // Drug count — CHEBI-anchored characteristics only. Narrower than the `treatment`
         // category-label count which captures non-drug treatments too.
-        stats.setDrugCount( countDistinctValueUrisByPrefix( CHEBI_URI_PREFIX, null ) );
+        stats.setDrugCount( countDistinctValueUrisByPrefix( CHEBI_URI_PREFIX, null, publicEeIds ) );
 
         // Manipulated-gene count — distinct gene URIs annotating experiments as
         // perturbation targets. Genes carry the NCBI gene-record namespace, see Gene#NCBI_URI_PREFIX.
-        stats.setGeneManipulatedCount( countDistinctValueUrisByPrefix( Gene.NCBI_URI_PREFIX, GENOTYPE_CATEGORY_URI ) );
+        stats.setGeneManipulatedCount( countDistinctValueUrisByPrefix( Gene.NCBI_URI_PREFIX, GENOTYPE_CATEGORY_URI, publicEeIds ) );
 
         // Companion: count of experiments touched by any gene-URI annotation (vs the
         // distinct-genes count above, which counts the genes themselves).
         stats.setGeneManipulatedExperimentCount(
-                countDistinctExperimentsByCharacteristicUriPrefix( Gene.NCBI_URI_PREFIX, GENOTYPE_CATEGORY_URI ) );
+                countDistinctExperimentsByCharacteristicUriPrefix( Gene.NCBI_URI_PREFIX, GENOTYPE_CATEGORY_URI,
+                        publicEeIds ) );
 
         // Total cells across single-cell experiments — sum of BioAssay.numberOfCells for
         // assays attached to EEs with a SingleCellDimension. Reported in millions on the
         // home page tile; this is the raw cell-level count.
-        stats.setTotalCells( computeTotalCellsInSingleCellExperiments() );
+        stats.setTotalCells( computeTotalCellsInSingleCellExperiments( publicEeIds ) );
 
         // Sample (biomaterial) counts split by tech bucket: single_cell / rna_seq / microarray.
         // Mutually exclusive — a single-cell RNA-seq study counts in single_cell only.
         // Companion to the corpus-wide sampleCount above; this is the tech-axis breakdown.
         Map<String, Long> samplesByTech = new LinkedHashMap<>();
-        samplesByTech.put( "single_cell", countBioMaterialsInSingleCellExperiments() );
-        samplesByTech.put( "rna_seq", countBioMaterialsByTechExcludingSingleCell(
+        samplesByTech.put( "single_cell", countBioMaterialsInSingleCellExperiments( publicEeIds ) );
+        samplesByTech.put( "rna_seq", countBioMaterialsByTechExcludingSingleCell( publicEeIds,
                 TechnologyType.SEQUENCING, TechnologyType.GENELIST ) );
-        samplesByTech.put( "microarray", countBioMaterialsByTech(
+        samplesByTech.put( "microarray", countBioMaterialsByTech( publicEeIds,
                 TechnologyType.ONECOLOR, TechnologyType.TWOCOLOR, TechnologyType.DUALMODE ) );
         stats.setSamplesByTech( samplesByTech );
 
         // Factor-value distribution by EF category — "how many distinct disease-state factor
         // values exist", "how many distinct genotypes", etc. Reflects the range of experimental
         // axes Gemma has measured along.
-        stats.setFactorValuesByCategory( computeFactorValuesByCategory() );
+        stats.setFactorValuesByCategory( computeFactorValuesByCategory( publicEeIds ) );
 
         // Datasets-by-accession-source distribution — for the home page Datasets-tile
         // nested footnote ("GEO 22000 · ArrayExpress 800 · CELLxGENE 150 · none 599").
-        // Walks the public-EE id set, which we also reuse for distinctAccessionCount below.
-        // The raw id set is currently ~23k on frink — well past Hibernate's
-        // MAX_PARAMETER_LIST_SIZE — so each consumer batches its own IN-list rather than
-        // taking optimizeParameterList's fallback (which warned + dropped the limit).
-        Collection<Long> publicEeIds = expressionExperimentService.loadIdsWithCache( Filters.empty(), null );
         stats.setDatasetsByAccessionSource( computeDatasetsByAccessionSource( publicEeIds ) );
         stats.setDistinctAccessionCount( countDistinctAccessions( publicEeIds ) );
 
@@ -459,102 +457,88 @@ public class HomeStatsServiceImpl implements HomeStatsService, InitializingBean 
     }
 
     /**
-     * Count distinct {@code Characteristic.valueUri} values that start with the given prefix,
-     * across all characteristics in the database. Used for the CHEBI-drug count and the
-     * manipulated-gene count.
-     * <p>
-     * Not ACL-filtered — the count reflects the corpus, not what's visible to the
-     * anonymous viewer. The cost of ACL-filtering this would be a per-characteristic
-     * EE-lookup; for a stat tile that's not worth the precision (the public/private
-     * partition has a tiny effect on a count like "distinct drugs in Gemma").
-     */
-    /**
-     * Count distinct {@code valueUri}s under a namespace prefix, optionally restricted to
-     * characteristics carrying a given category.
+     * Count distinct {@code valueUri}s under a namespace prefix among the given experiments, optionally restricted
+     * to annotations carrying a given category.
      *
-     * @param categoryUri when non-null, only characteristics whose OWN {@code categoryUri} matches
-     *                    are counted. This is a same-row predicate, not "the experiment also has
-     *                    such a category somewhere" — the distinction is what separates a gene
-     *                    perturbed in a study from one merely administered in it.
+     * @param categoryUri when non-null, only annotations whose OWN category URI matches are counted. This is a
+     *                    same-row predicate, not "the experiment also has such a category somewhere" — the
+     *                    distinction is what separates a gene perturbed in a study from one merely administered in it.
      */
-    private long countDistinctValueUrisByPrefix( String uriPrefix, @Nullable String categoryUri ) {
-        org.hibernate.query.Query<?> q = sessionFactory.getCurrentSession()
-                .createQuery( "select count(distinct c.valueUri) from Characteristic c "
-                        + "where c.valueUri like :prefix"
-                        + ( categoryUri != null ? " and c.categoryUri = :categoryUri" : "" ) )
-                .setParameter( "prefix", uriPrefix + "%" )
-                .setCacheable( true );
-        if ( categoryUri != null ) {
-            q.setParameter( "categoryUri", categoryUri );
-        }
-        Long n = ( Long ) q.uniqueResult();
-        return n != null ? n : 0L;
+    private long countDistinctValueUrisByPrefix( String uriPrefix, @Nullable String categoryUri, Collection<Long> publicEeIds ) {
+        return selectDistinctFromEe2c( "VALUE_URI", uriPrefix, categoryUri, publicEeIds ).size();
     }
 
     /**
-     * Count distinct experiments touched by at least one characteristic whose {@code valueUri}
-     * starts with the given prefix. Walks the {@code EXPRESSION_EXPERIMENT2CHARACTERISTIC}
-     * denormalization table (the same surface {@code getAnnotationsUsageFrequency} reads from),
-     * so the count includes tags, sample-level annotations, and factor-value characteristics
-     * uniformly. Not ACL-filtered — tile semantics are corpus shape, not anonymous visibility.
+     * Count the experiments, among those given, with at least one annotation whose value URI starts with the prefix.
      */
-    private long countDistinctExperimentsByCharacteristicUriPrefix( String uriPrefix, @Nullable String categoryUri ) {
-        org.hibernate.query.Query<?> q = sessionFactory.getCurrentSession()
-                .createNativeQuery( "select count(distinct EXPRESSION_EXPERIMENT_FK) "
-                        + "from EXPRESSION_EXPERIMENT2CHARACTERISTIC "
-                        + "where VALUE_URI like :prefix"
-                        + ( categoryUri != null ? " and CATEGORY_URI = :categoryUri" : "" ) )
-                .setParameter( "prefix", uriPrefix + "%" )
-                .setCacheable( true );
-        if ( categoryUri != null ) {
-            q.setParameter( "categoryUri", categoryUri );
-        }
-        Number n = ( Number ) q.uniqueResult();
-        return n != null ? n.longValue() : 0L;
+    private long countDistinctExperimentsByCharacteristicUriPrefix( String uriPrefix, @Nullable String categoryUri,
+            Collection<Long> publicEeIds ) {
+        return selectDistinctFromEe2c( "EXPRESSION_EXPERIMENT_FK", uriPrefix, categoryUri, publicEeIds ).size();
     }
 
     /**
-     * Distinct factor-value count grouped by ExperimentalFactor.category.category. Reflects
-     * the range of experimental conditions Gemma has measured along each axis.
-     * <p>
-     * Joins {@code ExperimentalFactor → factorValues} and counts distinct FVs grouped by
-     * the category Characteristic.category label. EFs with a null category are folded into
-     * a single null-keyed bucket. Top {@link #FACTOR_VALUE_CATEGORY_LIMIT} buckets retained,
-     * sorted descending by FV count.
-     * <p>
-     * Reports both metrics: {@code numberOfDistinctFactorValues} (diversity — how many
-     * distinct values exist under this axis) and {@code numberOfExpressionExperiments}
-     * (burden — how many EEs actually carry a factor under this axis). Counts distinct
-     * {@code ExperimentalDesign.id} as a 1-to-1 proxy for distinct EEs (an ED belongs to
-     * exactly one EE in the Gemma model). Not ACL-filtered, same as the pre-existing
-     * FV-count query — the populator runs anonymously but this naked HQL doesn't pick up
-     * the EE-level voter; consistent with the prior behaviour. Tightening to public-only
-     * is a follow-up.
+     * Distinct values of a column of {@code EXPRESSION_EXPERIMENT2CHARACTERISTIC}, which covers tags, sample-level
+     * annotations and factor values. The index is forced for the reason given in {@code computeTopPerturbedGenes}.
      */
-    private List<HomeStats.FactorValueCategoryStat> computeFactorValuesByCategory() {
-        @SuppressWarnings("unchecked")
-        List<Object[]> rows = sessionFactory.getCurrentSession()
-                .createQuery( "select ef.category.category, ef.category.categoryUri, "
-                        + "       count(distinct fv.id), count(distinct ef.experimentalDesign.id) "
-                        + "from ExperimentalFactor ef "
-                        + "join ef.factorValues fv "
-                        + "group by ef.category.category, ef.category.categoryUri "
-                        + "order by count(distinct fv.id) desc" )
-                .setCacheable( true )
-                .setMaxResults( FACTOR_VALUE_CATEGORY_LIMIT )
-                .list();
-        List<HomeStats.FactorValueCategoryStat> out = new ArrayList<>( rows.size() );
-        for ( Object[] row : rows ) {
-            String category = ( String ) row[0];
-            String categoryUri = ( String ) row[1];
-            Long fvCount = ( Long ) row[2];
-            Long eeCount = ( Long ) row[3];
-            out.add( new HomeStats.FactorValueCategoryStat(
-                    category, categoryUri,
-                    fvCount != null ? fvCount : 0L,
-                    eeCount != null ? eeCount : 0L ) );
+    private Set<Object> selectDistinctFromEe2c( String column, String uriPrefix, @Nullable String categoryUri,
+            Collection<Long> publicEeIds ) {
+        Set<Object> result = new HashSet<>();
+        for ( List<Long> batch : QueryUtils.batchParameterList( publicEeIds, QueryUtils.MAX_PARAMETER_LIST_SIZE ) ) {
+            org.hibernate.query.Query<?> q = sessionFactory.getCurrentSession()
+                    .createNativeQuery( "select distinct " + column + " "
+                            + "from EXPRESSION_EXPERIMENT2CHARACTERISTIC FORCE INDEX (EE2C_VALUE_URI_VALUE) "
+                            + "where VALUE_URI like :prefix "
+                            + ( categoryUri != null ? "and CATEGORY_URI = :categoryUri " : "" )
+                            + "and EXPRESSION_EXPERIMENT_FK in (:eeIds)" )
+                    .setParameter( "prefix", uriPrefix + "%" )
+                    .setParameterList( "eeIds", batch )
+                    .setCacheable( true );
+            if ( categoryUri != null ) {
+                q.setParameter( "categoryUri", categoryUri );
+            }
+            result.addAll( q.list() );
         }
-        return out;
+        return result;
+    }
+
+    /**
+     * Distinct factor-value count grouped by ExperimentalFactor.category.category, over the given experiments.
+     * Reflects the range of experimental conditions Gemma has measured along each axis. Top
+     * {@link #FACTOR_VALUE_CATEGORY_LIMIT} buckets retained, sorted descending by FV count.
+     * <p>
+     * Reports both the number of distinct factor values (diversity) and the number of experiments carrying a factor
+     * under the category (burden), counted as distinct experimental designs, one per experiment.
+     */
+    private List<HomeStats.FactorValueCategoryStat> computeFactorValuesByCategory( Collection<Long> publicEeIds ) {
+        // batches hold disjoint experiments, hence disjoint designs and factor values, so their counts add up
+        Map<List<String>, long[]> byCategory = new LinkedHashMap<>();
+        for ( List<Long> batch : QueryUtils.batchParameterList( publicEeIds, QueryUtils.MAX_PARAMETER_LIST_SIZE ) ) {
+            @SuppressWarnings("unchecked")
+            List<Object[]> rows = sessionFactory.getCurrentSession()
+                    .createQuery( "select ef.category.category, ef.category.categoryUri, "
+                            + "       count(distinct fv.id), count(distinct ef.experimentalDesign.id) "
+                            + "from ExperimentalFactor ef "
+                            + "join ef.factorValues fv "
+                            + "where ef.experimentalDesign.id in ("
+                            + "  select ee.experimentalDesign.id from ExpressionExperiment ee where ee.id in (:eeIds)"
+                            + ") "
+                            + "group by ef.category.category, ef.category.categoryUri" )
+                    .setParameterList( "eeIds", batch )
+                    .setCacheable( true )
+                    .list();
+            for ( Object[] row : rows ) {
+                long[] counts = byCategory.computeIfAbsent( Arrays.asList( ( String ) row[0], ( String ) row[1] ),
+                        k -> new long[2] );
+                counts[0] += ( Long ) row[2];
+                counts[1] += ( Long ) row[3];
+            }
+        }
+        return byCategory.entrySet().stream()
+                .sorted( ( a, b ) -> Long.compare( b.getValue()[0], a.getValue()[0] ) )
+                .limit( FACTOR_VALUE_CATEGORY_LIMIT )
+                .map( e -> new HomeStats.FactorValueCategoryStat( e.getKey().get( 0 ), e.getKey().get( 1 ),
+                        e.getValue()[0], e.getValue()[1] ) )
+                .collect( Collectors.toList() );
     }
 
     /**
@@ -1051,108 +1035,101 @@ public class HomeStatsServiceImpl implements HomeStatsService, InitializingBean 
         }
     }
 
-    /**
-     * Total individual cells across all single-cell experiments — sum of
-     * {@code BioAssay.numberOfCells} for assays attached to EEs with a SingleCellDimension.
-     */
-    private long computeTotalCellsInSingleCellExperiments() {
-        Number n = ( Number ) sessionFactory.getCurrentSession()
-                .createQuery( "select sum(ba.numberOfCells) "
-                        + "from ExpressionExperiment ee "
-                        + "join ee.bioAssays ba "
-                        + "where ba.numberOfCells is not null "
-                        + "and exists ( "
-                        + "  select 1 from SingleCellDimensionExperiment scde "
-                        + "  where scde.expressionExperiment = ee "
-                        + ")" )
-                .setCacheable( true )
-                .uniqueResult();
-        return n != null ? n.longValue() : 0L;
+    private long countSingleCellExperiments( Collection<Long> publicEeIds ) {
+        return selectDistinct( "select e.expressionExperiment.id from SingleCellDimensionExperiment e "
+                + "where e.expressionExperiment.id in (:eeIds)", publicEeIds, null ).size();
     }
 
     /**
-     * Count distinct ROOT biomaterials (sample-level, not cell-level / sub-) across the corpus.
-     * <p>
-     * The selector is {@code coalesce(bm.sourceBioMaterial.id, bm.id)} — collapses each
-     * {@code ba.sampleUsed} BioMaterial to its parent if it's a sub-BM, otherwise itself.
-     * This is the "biomaterials, not sub-biomaterials" semantic Paul flagged: in single-cell
-     * studies each (sample, cell-type) pseudo-sample is stored as a derived BM with
-     * {@code sourceBioMaterial} pointing back at the actual donor sample, and counting
-     * {@code ba.sampleUsed} directly inflates the number by the cell-type cardinality.
-     * One-level collapse only — chains deeper than (root → sub) are not walked, which is
-     * fine for Gemma's current import pattern.
+     * Sum of {@code BioAssay.numberOfCells} over the given experiments that have a single-cell dimension.
      */
-    private long countRootBioMaterials() {
-        Long n = ( Long ) sessionFactory.getCurrentSession()
-                .createQuery( "select count(distinct coalesce(bm.sourceBioMaterial.id, bm.id)) "
-                        + "from ExpressionExperiment ee "
-                        + "join ee.bioAssays ba "
-                        + "join ba.sampleUsed bm" )
-                .setCacheable( true )
-                .uniqueResult();
-        return n != null ? n : 0L;
+    private long computeTotalCellsInSingleCellExperiments( Collection<Long> publicEeIds ) {
+        long total = 0L;
+        for ( List<Long> batch : QueryUtils.batchParameterList( publicEeIds, QueryUtils.MAX_PARAMETER_LIST_SIZE ) ) {
+            Number n = ( Number ) sessionFactory.getCurrentSession()
+                    .createQuery( "select sum(ba.numberOfCells) "
+                            + "from ExpressionExperiment ee "
+                            + "join ee.bioAssays ba "
+                            + "where ee.id in (:eeIds) and ba.numberOfCells is not null "
+                            + "and exists ( "
+                            + "  select 1 from SingleCellDimensionExperiment scde "
+                            + "  where scde.expressionExperiment = ee "
+                            + ")" )
+                    .setParameterList( "eeIds", batch )
+                    .setCacheable( true )
+                    .uniqueResult();
+            if ( n != null ) {
+                total += n.longValue();
+            }
+        }
+        return total;
     }
 
     /**
-     * Distinct root biomaterials (samples, not cell-type sub-BMs) in single-cell experiments.
+     * Count distinct root biomaterials (the source biomaterial if there is one) in the given experiments. A root can
+     * be shared between experiments, so ids are collected across batches rather than counts added.
      */
-    private long countBioMaterialsInSingleCellExperiments() {
-        Long n = ( Long ) sessionFactory.getCurrentSession()
-                .createQuery( "select count(distinct coalesce(bm.sourceBioMaterial.id, bm.id)) "
-                        + "from ExpressionExperiment ee "
-                        + "join ee.bioAssays ba "
-                        + "join ba.sampleUsed bm "
-                        + "where exists ( "
-                        + "  select 1 from SingleCellDimensionExperiment scde "
-                        + "  where scde.expressionExperiment = ee "
-                        + ")" )
-                .setCacheable( true )
-                .uniqueResult();
-        return n != null ? n : 0L;
+    private long countRootBioMaterials( Collection<Long> publicEeIds ) {
+        return selectDistinct( "select distinct coalesce(bm.sourceBioMaterial.id, bm.id) "
+                + "from ExpressionExperiment ee "
+                + "join ee.bioAssays ba "
+                + "join ba.sampleUsed bm "
+                + "where ee.id in (:eeIds)", publicEeIds, null ).size();
+    }
+
+    private long countBioMaterialsInSingleCellExperiments( Collection<Long> publicEeIds ) {
+        return selectDistinct( "select distinct coalesce(bm.sourceBioMaterial.id, bm.id) "
+                + "from ExpressionExperiment ee "
+                + "join ee.bioAssays ba "
+                + "join ba.sampleUsed bm "
+                + "where ee.id in (:eeIds) and exists ( "
+                + "  select 1 from SingleCellDimensionExperiment scde "
+                + "  where scde.expressionExperiment = ee "
+                + ")", publicEeIds, null ).size();
     }
 
     /**
-     * Distinct root biomaterials on assays whose platform sits in any of the given technology
-     * types. Used for the microarray bucket where there's no need to exclude single-cell
-     * (single-cell EEs aren't on ONECOLOR/TWOCOLOR/DUALMODE platforms). For bulk data the
-     * source-BM collapse is a no-op — ba.sampleUsed is already root — so the result matches
-     * the natural sample count.
+     * Distinct root biomaterials on platforms of the given technology types.
      */
-    private long countBioMaterialsByTech( TechnologyType... techs ) {
-        Long n = ( Long ) sessionFactory.getCurrentSession()
-                .createQuery( "select count(distinct coalesce(bm.sourceBioMaterial.id, bm.id)) "
-                        + "from ExpressionExperiment ee "
-                        + "join ee.bioAssays ba "
-                        + "join ba.sampleUsed bm "
-                        + "join ba.arrayDesignUsed ad "
-                        + "where ad.technologyType in (:techs)" )
-                .setParameterList( "techs", techs )
-                .setCacheable( true )
-                .uniqueResult();
-        return n != null ? n : 0L;
+    private long countBioMaterialsByTech( Collection<Long> publicEeIds, TechnologyType... techs ) {
+        return selectDistinct( "select distinct coalesce(bm.sourceBioMaterial.id, bm.id) "
+                + "from ExpressionExperiment ee "
+                + "join ee.bioAssays ba "
+                + "join ba.sampleUsed bm "
+                + "join ba.arrayDesignUsed ad "
+                + "where ee.id in (:eeIds) and ad.technologyType in (:techs)", publicEeIds, techs ).size();
     }
 
     /**
-     * Variant of {@link #countBioMaterialsByTech} that excludes single-cell EEs. Used for
-     * the rna_seq bucket so a single-cell RNA-seq study isn't double-counted across the
-     * single_cell and rna_seq tiles.
+     * Same as {@link #countBioMaterialsByTech}, leaving out experiments with a single-cell dimension, which are
+     * counted in their own bucket.
      */
-    private long countBioMaterialsByTechExcludingSingleCell( TechnologyType... techs ) {
-        Long n = ( Long ) sessionFactory.getCurrentSession()
-                .createQuery( "select count(distinct coalesce(bm.sourceBioMaterial.id, bm.id)) "
-                        + "from ExpressionExperiment ee "
-                        + "join ee.bioAssays ba "
-                        + "join ba.sampleUsed bm "
-                        + "join ba.arrayDesignUsed ad "
-                        + "where ad.technologyType in (:techs) "
-                        + "and not exists ( "
-                        + "  select 1 from SingleCellDimensionExperiment scde "
-                        + "  where scde.expressionExperiment = ee "
-                        + ")" )
-                .setParameterList( "techs", techs )
-                .setCacheable( true )
-                .uniqueResult();
-        return n != null ? n : 0L;
+    private long countBioMaterialsByTechExcludingSingleCell( Collection<Long> publicEeIds, TechnologyType... techs ) {
+        return selectDistinct( "select distinct coalesce(bm.sourceBioMaterial.id, bm.id) "
+                + "from ExpressionExperiment ee "
+                + "join ee.bioAssays ba "
+                + "join ba.sampleUsed bm "
+                + "join ba.arrayDesignUsed ad "
+                + "where ee.id in (:eeIds) and ad.technologyType in (:techs) "
+                + "and not exists ( "
+                + "  select 1 from SingleCellDimensionExperiment scde "
+                + "  where scde.expressionExperiment = ee "
+                + ")", publicEeIds, techs ).size();
+    }
+
+    private Set<Object> selectDistinct( String hql, Collection<Long> publicEeIds, @Nullable TechnologyType[] techs ) {
+        Set<Object> result = new HashSet<>();
+        for ( List<Long> batch : QueryUtils.batchParameterList( publicEeIds, QueryUtils.MAX_PARAMETER_LIST_SIZE ) ) {
+            org.hibernate.query.Query<?> q = sessionFactory.getCurrentSession()
+                    .createQuery( hql )
+                    .setParameterList( "eeIds", batch )
+                    .setCacheable( true );
+            if ( techs != null ) {
+                q.setParameterList( "techs", techs );
+            }
+            result.addAll( q.list() );
+        }
+        return result;
     }
 
     /**
