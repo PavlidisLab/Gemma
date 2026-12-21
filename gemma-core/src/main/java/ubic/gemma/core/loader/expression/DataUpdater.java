@@ -31,6 +31,15 @@ public interface DataUpdater {
             @Nullable DoubleMatrix<String, String> countMatrix, @Nullable DoubleMatrix<String, String> rpkmMatrix,
             Map<BioAssay, SequencingMetadata> sequencingMetadata, boolean allowMissingSamples, boolean force );
 
+    /**
+     * As {@code addCountData} with {@code force}, recording where the data came from on the quantitation types.
+     *
+     * @param source source of the data, or null if it was produced by our own pipeline
+     */
+    void addCountData( ExpressionExperiment ee, ArrayDesign targetArrayDesign, DoubleMatrix<String, String> countMatrix,
+            DoubleMatrix<String, String> rpkmMatrix, Map<BioAssay, SequencingMetadata> sequencingMetadata,
+            boolean allowMissingSamples, boolean force, @Nullable CountDataSource source );
+
     void log2cpmFromCounts( ExpressionExperiment ee, QuantitationType qt );
 
     void replaceData( ExpressionExperiment ee, ArrayDesign targetPlatform, QuantitationType qt,

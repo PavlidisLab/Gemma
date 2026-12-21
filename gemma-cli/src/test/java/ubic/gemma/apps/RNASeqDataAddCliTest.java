@@ -188,7 +188,7 @@ public class RNASeqDataAddCliTest extends BaseCliTest5 {
                 .withArguments( "-e", "GSE000001", "-rpkm", rpkmFile, "-a", "test", "-rlen", "36:paired" )
                 .succeeds();
         ArgumentCaptor<Map<BioAssay, SequencingMetadata>> captor = ArgumentCaptor.captor();
-        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ), eq( false ) );
+        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ), eq( false ), isNull() );
         assertThat( captor.getValue() )
                 .hasSize( 4 )
                 .values()
@@ -206,7 +206,7 @@ public class RNASeqDataAddCliTest extends BaseCliTest5 {
                 .withArguments( "-e", "GSE000001", "-rpkm", rpkmFile, "-a", "test", "-rlen", "36:unpaired" )
                 .succeeds();
         ArgumentCaptor<Map<BioAssay, SequencingMetadata>> captor = ArgumentCaptor.captor();
-        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ), eq( false ) );
+        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ), eq( false ), isNull() );
         assertThat( captor.getValue() )
                 .hasSize( 4 )
                 .values()
@@ -224,7 +224,7 @@ public class RNASeqDataAddCliTest extends BaseCliTest5 {
                 .withArguments( "-e", "GSE000001", "-rpkm", rpkmFile, "-a", "test", "-rlen", "36" )
                 .succeeds();
         ArgumentCaptor<Map<BioAssay, SequencingMetadata>> captor = ArgumentCaptor.captor();
-        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ), eq( false ) );
+        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ), eq( false ), isNull() );
         assertThat( captor.getValue() )
                 .hasSize( 4 )
                 .values()

@@ -1,5 +1,7 @@
 package ubic.gemma.core.loader.expression;
 
+import java.util.Collection;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -173,6 +175,22 @@ public class DataUpdaterImplTest {
     /**
      * Post-processing redoes the differential expression analyses, which read the counts.
      */
+    @Test
+    public void testAddCountDataNamesTheSourceOnTheQuantitationTypes() {
+        dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, Collections.emptyMap(), false, false,
+                new CountDataSource( "ARCHS4 test", "file x.h5" ) );
+
+        ArgumentCaptor<Collection<RawExpressionDataVector>> log2cpm = ArgumentCaptor.captor();
+        verify( experimentService ).replaceAllRawDataVectors( same( ee ), log2cpm.capture() );
+        assertThat( log2cpm.getValue() ).extracting( v -> v.getQuantitationType().getName() ).containsOnly( "log2cpm (ARCHS4 test)" );
+        ArgumentCaptor<ExpressionDataDoubleMatrix> counts = ArgumentCaptor.captor();
+        verify( self ).addData( same( ee ), same( platform ), counts.capture() );
+        assertThat( counts.getValue().getQuantitationTypes() ).singleElement().satisfies( qt -> {
+            assertThat( qt.getName() ).isEqualTo( "Counts (ARCHS4 test)" );
+            assertThat( qt.getDescription() ).endsWith( "Source: file x.h5" );
+        } );
+    }
+
     @Test
     public void testAddCountDataStoresTheCountsBeforePostprocessing() {
         dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, Collections.emptyMap(), false );

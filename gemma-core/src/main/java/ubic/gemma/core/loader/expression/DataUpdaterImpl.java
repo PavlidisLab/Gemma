@@ -230,6 +230,14 @@ public class DataUpdaterImpl implements DataUpdater {
     public void addCountData( ExpressionExperiment ee, ArrayDesign targetArrayDesign, DoubleMatrix<String, String> countMatrix,
             DoubleMatrix<String, String> rpkmMatrix, Map<BioAssay, SequencingMetadata> sequencingMetadata, boolean allowMissingSamples,
             boolean force ) {
+        this.addCountData( ee, targetArrayDesign, countMatrix, rpkmMatrix, sequencingMetadata, allowMissingSamples, force, null );
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NEVER)
+    public void addCountData( ExpressionExperiment ee, ArrayDesign targetArrayDesign, DoubleMatrix<String, String> countMatrix,
+            DoubleMatrix<String, String> rpkmMatrix, Map<BioAssay, SequencingMetadata> sequencingMetadata, boolean allowMissingSamples,
+            boolean force, @Nullable CountDataSource source ) {
 
         if ( countMatrix == null )
             throw new IllegalArgumentException( "You must provide count matrix (rpkm is optional)" );
@@ -269,7 +277,7 @@ public class DataUpdaterImpl implements DataUpdater {
 
         //    countEEMatrix = this.removeNoDataRows( countEEMatrix );
 
-        QuantitationType log2cpmQt = this.makelog2cpmQt();
+        QuantitationType log2cpmQt = withSource( this.makelog2cpmQt(), source );
         for ( QuantitationType oldqt : oldQts ) { // use old QT if possible
             if ( oldqt.getName().equals( log2cpmQt.getName() ) ) {
                 log2cpmQt = oldqt;
@@ -296,7 +304,7 @@ public class DataUpdaterImpl implements DataUpdater {
         }
         oldQts = ee.getQuantitationTypes();
 
-        QuantitationType countqt = this.makeCountQt();
+        QuantitationType countqt = withSource( this.makeCountQt(), source );
         for ( QuantitationType oldqt : oldQts ) { // use old QT if possible
             if ( oldqt.getName().equals( countqt.getName() ) ) {
                 countqt = oldqt;
@@ -326,7 +334,7 @@ public class DataUpdaterImpl implements DataUpdater {
             assert !properRPKMMatrix.getColNames().isEmpty();
             assert !properRPKMMatrix.getRowNames().isEmpty();
 
-            QuantitationType rpkmqt = this.makeRPKMQt();
+            QuantitationType rpkmqt = withSource( this.makeRPKMQt(), source );
             for ( QuantitationType oldqt : oldQts ) { // use old QT if possible
                 if ( oldqt.getName().equals( rpkmqt.getName() ) ) {
                     rpkmqt = oldqt;
@@ -809,6 +817,15 @@ public class DataUpdaterImpl implements DataUpdater {
     }
 
 
+    private static QuantitationType withSource( QuantitationType qt, @Nullable CountDataSource source ) {
+        if ( source != null ) {
+            qt.setName( qt.getName() + " (" + source.getLabel() + ")" );
+            qt.setDescription( qt.getDescription() + ". Source: "
+                    + ( source.getDescription() != null ? source.getDescription() : source.getLabel() ) );
+        }
+        return qt;
+    }
+
     /**
      * The conditions that would stop {@code addCountData} part way through, checked while nothing has been removed or
      * replaced yet. These are not plausibility judgements and cannot be overridden.
@@ -891,6 +908,9 @@ public class DataUpdaterImpl implements DataUpdater {
             if ( known && reads > 0 ) {
                 uniquelyMapped.put( colName, ( double ) reads );
             }
+        }
+        if ( uniquelyMapped.isEmpty() ) {
+            log.info( ee.getShortName() + ": no uniquely mapped read counts to compare the count totals with." );
         }
         List<String> problems = new ArrayList<>( QuantificationGate.checkLoad( newTotals, uniquelyMapped.isEmpty() ? null : uniquelyMapped ) );
 
