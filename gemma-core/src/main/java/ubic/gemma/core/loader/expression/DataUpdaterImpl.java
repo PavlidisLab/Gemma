@@ -255,6 +255,7 @@ public class DataUpdaterImpl implements DataUpdater {
                 .matchElementsToRowNames( targetArrayDesign, rpkmMatrix ) : null;
 
         // Before dealWithMissingSamples and replaceVectors: both commit, and the old data is gone once they have.
+        this.checkLoadCanComplete( ee, countMatrix, properCountMatrix, rpkmMatrix, sequencingMetadata, ads );
         String overriddenProblems = this.checkQuantification( ee, countMatrix, properCountMatrix, sequencingMetadata, force );
 
         this.dealWithMissingSamples( ee, countMatrix, allowMissingSamples );
@@ -807,6 +808,52 @@ public class DataUpdaterImpl implements DataUpdater {
         return experimentService.thaw( ee );
     }
 
+
+    /**
+     * The conditions that would stop {@code addCountData} part way through, checked while nothing has been removed or
+     * replaced yet. These are not plausibility judgements and cannot be overridden.
+     */
+    private void checkLoadCanComplete( ExpressionExperiment ee, DoubleMatrix<String, String> countMatrix,
+            DoubleMatrix<CompositeSequence, BioMaterial> properCountMatrix,
+            @Nullable DoubleMatrix<String, String> rpkmMatrix, Map<BioAssay, SequencingMetadata> sequencingMetadata,
+            Collection<ArrayDesign> platforms ) {
+        if ( platforms.size() > 1 ) {
+            throw new IllegalArgumentException( "Can only replace data for an experiment that uses one platform; "
+                    + "you must switch/merge first. Nothing was changed." );
+        }
+        Map<String, BioMaterial> bmMap = this.makeBioMaterialNameMap( ee );
+        Set<BioMaterial> counted = new HashSet<>();
+        List<String> colNames = countMatrix.getColNames();
+        for ( int j = 0; j < colNames.size(); j++ ) {
+            String colName = colNames.get( j );
+            BioMaterial bm = bmMap.get( colName );
+            if ( bm == null ) {
+                throw new IllegalStateException( "Could not match a column name to a biomaterial: " + colName
+                        + ". Nothing was changed; available keys were:\n" + StringUtils.join( bmMap.keySet(), "\n" ) );
+            }
+            counted.add( bm );
+            long librarySize = ( long ) Math.floor( DescriptiveWithMissing.sum( new DoubleArrayList( properCountMatrix.getColumn( j ) ) ) );
+            if ( librarySize <= 0 ) {
+                throw new IllegalStateException( colName + " had no reads. Nothing was changed." );
+            }
+            for ( BioAssay ba : bm.getBioAssaysUsedIn() ) {
+                SequencingMetadata sm = sequencingMetadata.get( ba );
+                if ( sm != null && sm.getReadCount() != null && librarySize > sm.getReadCount() ) {
+                    throw new IllegalStateException( String.format( "%s has more reads (%d) than the provided library size (%d). Nothing was changed.",
+                            ba, librarySize, sm.getReadCount() ) );
+                }
+            }
+        }
+        if ( rpkmMatrix != null ) {
+            Set<BioMaterial> inRpkm = new HashSet<>();
+            for ( String colName : rpkmMatrix.getColNames() ) {
+                inRpkm.add( bmMap.get( colName ) );
+            }
+            if ( !inRpkm.equals( counted ) ) {
+                throw new IllegalArgumentException( "The RPKM data does not cover the same samples as the count data. Nothing was changed." );
+            }
+        }
+    }
 
     /**
      * Run {@link QuantificationGate} on new counts while the experiment still holds whatever they would replace.

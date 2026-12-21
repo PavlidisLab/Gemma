@@ -243,6 +243,27 @@ public class DataUpdaterImplTest {
         verifyNoInteractions( preprocessorService );
     }
 
+    @Test
+    public void testAddCountDataFailsOnASampleWithoutReadsBeforeAnythingChangesEvenWhenForced() {
+        DoubleMatrix<String, String> counts = matrix( "gene1", "gene2" );
+        counts.set( 0, 2, 0.0 );
+        counts.set( 1, 2, 0.0 );
+        assertThatThrownBy( () -> dataUpdater.addCountData( ee, platform, counts, null, Collections.emptyMap(), false, true ) )
+                .hasMessageContaining( "sample3 had no reads" );
+        verify( experimentService, never() ).replaceAllRawDataVectors( any(), anyCollection() );
+    }
+
+    @Test
+    public void testAddCountDataRemovesNoSampleWhenTheRpkmColumnsDoNotMatch() {
+        DoubleMatrix<String, String> counts = matrix( Arrays.asList( "sample1", "sample2" ), "gene1", "gene2" );
+        DoubleMatrix<String, String> rpkm = matrix( Arrays.asList( "sample1", "sample3" ), "gene1", "gene2" );
+        assertThatThrownBy( () -> dataUpdater.addCountData( ee, platform, counts, rpkm, Collections.emptyMap(), true ) )
+                .hasMessageContaining( "RPKM" );
+        verify( experimentService, never() ).update( any( ExpressionExperiment.class ) );
+        verifyNoInteractions( bioAssayService );
+        verify( experimentService, never() ).replaceAllRawDataVectors( any(), anyCollection() );
+    }
+
     private Map<BioAssay, SequencingMetadata> uniquelyMapped( long reads ) {
         Map<BioAssay, SequencingMetadata> m = new HashMap<>();
         for ( BioAssay ba : assays ) {
