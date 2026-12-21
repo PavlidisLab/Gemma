@@ -19,6 +19,18 @@ public interface DataUpdater {
             @Nullable DoubleMatrix<String, String> countMatrix, @Nullable DoubleMatrix<String, String> rpkmMatrix,
             Map<BioAssay, SequencingMetadata> sequencingMetadata, boolean allowMissingSamples );
 
+    /**
+     * Same as {@link #addCountData(ExpressionExperiment, ArrayDesign, DoubleMatrix, DoubleMatrix, Map, boolean)}, but
+     * lets the caller override {@link QuantificationGate}.
+     *
+     * @param force add the data even if {@link QuantificationGate} finds the counts implausible
+     * @throws ImplausibleQuantificationException before anything is changed, if the counts fail the gate and
+     *                                            {@code force} is false
+     */
+    void addCountData( ExpressionExperiment ee, ArrayDesign targetArrayDesign,
+            @Nullable DoubleMatrix<String, String> countMatrix, @Nullable DoubleMatrix<String, String> rpkmMatrix,
+            Map<BioAssay, SequencingMetadata> sequencingMetadata, boolean allowMissingSamples, boolean force );
+
     void log2cpmFromCounts( ExpressionExperiment ee, QuantitationType qt );
 
     void replaceData( ExpressionExperiment ee, ArrayDesign targetPlatform, QuantitationType qt,

@@ -7,6 +7,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import ubic.gemma.core.analysis.preprocess.PreprocessingException;
 import ubic.gemma.core.analysis.preprocess.PreprocessorService;
 import ubic.gemma.core.datastructure.matrix.ExpressionDataDoubleMatrix;
+import ubic.gemma.core.loader.expression.sequencing.SequencingMetadata;
 import ubic.gemma.core.util.matrix.DenseDoubleMatrix;
 import ubic.gemma.core.util.matrix.DoubleMatrix;
 import ubic.gemma.model.common.quantitationtype.*;
@@ -226,6 +227,49 @@ public class DataUpdaterImplTest {
         assertThat( ee.getBioAssays() ).hasSize( 3 );
         verify( experimentService, never() ).update( any( ExpressionExperiment.class ) );
         verify( bioAssayService, never() ).remove( any( BioAssay.class ) );
+    }
+
+    private Map<BioAssay, SequencingMetadata> uniquelyMapped( long reads ) {
+        Map<BioAssay, SequencingMetadata> m = new HashMap<>();
+        for ( BioAssay ba : assays ) {
+            m.put( ba, SequencingMetadata.builder().uniquelyMappedReads( reads ).build() );
+        }
+        return m;
+    }
+
+    /**
+     * The counts of the test matrix total about 20 per sample, far below the reads the aligner reports.
+     */
+    @Test
+    public void testAddCountDataRefusesCountsFarBelowTheUniquelyMappedReadsAndChangesNothing() {
+        assertThatThrownBy( () -> dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null,
+                uniquelyMapped( 20_000_000L ), true ) )
+                .isInstanceOf( ImplausibleQuantificationException.class )
+                .hasMessageContaining( "GSE1" )
+                .hasMessageContaining( "uniquely mapped reads" )
+                .hasMessageContaining( "nothing was changed" );
+        verify( experimentService, never() ).replaceAllRawDataVectors( any(), anyCollection() );
+        verify( experimentService, never() ).update( any( ExpressionExperiment.class ) );
+        verifyNoInteractions( bioAssayService );
+        verifyNoInteractions( preprocessorService );
+    }
+
+    @Test
+    public void testAddCountDataWithForceStoresTheCountsAndRecordsTheOverride() {
+        DataUpdaterAuditService audit = mock();
+        ReflectionTestUtils.setField( dataUpdater, "dataUpdaterAuditService", audit );
+
+        dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, uniquelyMapped( 20_000_000L ), false, true );
+
+        verify( experimentService ).replaceAllRawDataVectors( same( ee ), anyCollection() );
+        verify( audit ).recordDataReplaced( same( ee ), contains( "plausibility checks" ) );
+    }
+
+    @Test
+    public void testAddCountDataAcceptsCountsCloseToTheUniquelyMappedReads() {
+        dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, uniquelyMapped( 25 ), false );
+
+        verify( experimentService ).replaceAllRawDataVectors( same( ee ), anyCollection() );
     }
 
     private DoubleMatrix<String, String> matrix( String... rowNames ) {

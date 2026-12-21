@@ -218,6 +218,15 @@ public class DataUpdaterImpl implements DataUpdater {
     @Transactional(propagation = Propagation.NEVER)
     public void addCountData( ExpressionExperiment ee, ArrayDesign targetArrayDesign, DoubleMatrix<String, String> countMatrix,
             DoubleMatrix<String, String> rpkmMatrix, Map<BioAssay, SequencingMetadata> sequencingMetadata, boolean allowMissingSamples ) {
+        // the caller already went through the proxy, which refused a surrounding transaction
+        this.addCountData( ee, targetArrayDesign, countMatrix, rpkmMatrix, sequencingMetadata, allowMissingSamples, false );
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NEVER)
+    public void addCountData( ExpressionExperiment ee, ArrayDesign targetArrayDesign, DoubleMatrix<String, String> countMatrix,
+            DoubleMatrix<String, String> rpkmMatrix, Map<BioAssay, SequencingMetadata> sequencingMetadata, boolean allowMissingSamples,
+            boolean force ) {
 
         if ( countMatrix == null )
             throw new IllegalArgumentException( "You must provide count matrix (rpkm is optional)" );
@@ -241,6 +250,9 @@ public class DataUpdaterImpl implements DataUpdater {
                 .matchElementsToRowNames( targetArrayDesign, countMatrix );
         DoubleMatrix<CompositeSequence, BioMaterial> properRPKMMatrix = rpkmMatrix != null ? this
                 .matchElementsToRowNames( targetArrayDesign, rpkmMatrix ) : null;
+
+        // Before dealWithMissingSamples and replaceVectors: both commit, and the old data is gone once they have.
+        String overriddenProblems = this.checkQuantification( ee, countMatrix, properCountMatrix, sequencingMetadata, force );
 
         this.dealWithMissingSamples( ee, countMatrix, allowMissingSamples );
 
@@ -275,6 +287,9 @@ public class DataUpdaterImpl implements DataUpdater {
         // Re-thaws: the caller's detached ee still carries the pre-replace QT snapshot, and the reuse loops below
         // would pin the new countqt/rpkmqt to deleted QTs, tripping the duplicate-name guard in addRawDataVectors.
         ee = this.replaceVectors( ee, targetArrayDesign, log2cpmEEMatrix );
+        if ( overriddenProblems != null ) {
+            dataUpdaterAuditService.recordDataReplaced( ee, "Counts added although they failed the plausibility checks, which were overridden: " + overriddenProblems );
+        }
         oldQts = ee.getQuantitationTypes();
 
         QuantitationType countqt = this.makeCountQt();
@@ -778,6 +793,93 @@ public class DataUpdaterImpl implements DataUpdater {
         // EntityNotFoundException: BioAssay#N (see Phase 2 Step 7 commit 27d09617b5 which
         // identified this as the remaining residual after the per-call-site re-resolves).
         return experimentService.thaw( ee );
+    }
+
+
+    /**
+     * Run {@link QuantificationGate} on new counts while the experiment still holds whatever they would replace.
+     * The count totals are compared with the uniquely mapped reads in {@code sequencingMetadata} and, when the
+     * experiment already has counts, with those.
+     *
+     * @return the problems found joined into one sentence when they were overridden with {@code force}, else null
+     * @throws ImplausibleQuantificationException if the counts fail the gate and {@code force} is false
+     */
+    @Nullable
+    private String checkQuantification( ExpressionExperiment ee, DoubleMatrix<String, String> countMatrix,
+            DoubleMatrix<CompositeSequence, BioMaterial> properCountMatrix,
+            Map<BioAssay, SequencingMetadata> sequencingMetadata, boolean force ) {
+        Map<String, BioMaterial> bmMap = this.makeBioMaterialNameMap( ee );
+        List<String> colNames = countMatrix.getColNames();
+        Map<String, Double> newTotals = new LinkedHashMap<>();
+        Map<String, Double> uniquelyMapped = new LinkedHashMap<>();
+        for ( int j = 0; j < colNames.size(); j++ ) {
+            String colName = colNames.get( j );
+            newTotals.put( colName, DescriptiveWithMissing.sum( new DoubleArrayList( properCountMatrix.getColumn( j ) ) ) );
+            BioMaterial bm = bmMap.get( colName );
+            if ( bm == null ) {
+                continue; // matchBioMaterialsToColNames reports it
+            }
+            long reads = 0;
+            boolean known = true;
+            for ( BioAssay ba : bm.getBioAssaysUsedIn() ) {
+                SequencingMetadata sm = sequencingMetadata.get( ba );
+                if ( sm == null || sm.getUniquelyMappedReads() == null ) {
+                    known = false;
+                    break;
+                }
+                reads += sm.getUniquelyMappedReads();
+            }
+            if ( known && reads > 0 ) {
+                uniquelyMapped.put( colName, ( double ) reads );
+            }
+        }
+        List<String> problems = new ArrayList<>( QuantificationGate.checkLoad( newTotals, uniquelyMapped.isEmpty() ? null : uniquelyMapped ) );
+
+        // the counts that would be replaced, matched by sample and by element name
+        QuantitationType oldCountQt = ee.getQuantitationTypes().stream()
+                .filter( qt -> qt.getType() == StandardQuantitationType.COUNT && qt.getScale() == ScaleType.COUNT )
+                .findFirst().orElse( null );
+        if ( oldCountQt != null ) {
+            ExpressionDataDoubleMatrix old = new ExpressionDataDoubleMatrix( ee, rawExpressionDataVectorService.find( oldCountQt ) );
+            Map<String, Integer> oldRows = new HashMap<>();
+            for ( int i = 0; i < old.rows(); i++ ) {
+                oldRows.put( old.getDesignElementForRow( i ).getName(), i );
+            }
+            List<CompositeSequence> newRows = properCountMatrix.getRowNames();
+            Map<String, Double> oldTotals = new LinkedHashMap<>();
+            Map<String, Double> correlations = new LinkedHashMap<>();
+            for ( int j = 0; j < colNames.size(); j++ ) {
+                BioMaterial bm = bmMap.get( colNames.get( j ) );
+                if ( bm == null || !old.getMatrix().getColNames().contains( bm ) ) {
+                    continue;
+                }
+                double[] oldCol = old.getMatrix().getColumnByName( bm );
+                oldTotals.put( colNames.get( j ), DescriptiveWithMissing.sum( new DoubleArrayList( oldCol ) ) );
+                double[] newCol = properCountMatrix.getColumn( j );
+                List<double[]> pairs = new ArrayList<>();
+                for ( int i = 0; i < newRows.size(); i++ ) {
+                    Integer oi = oldRows.get( newRows.get( i ).getName() );
+                    if ( oi != null ) {
+                        pairs.add( new double[] { newCol[i], oldCol[oi] } );
+                    }
+                }
+                if ( pairs.size() >= 1000 ) {
+                    correlations.put( colNames.get( j ), QuantificationGate.logCountCorrelation(
+                            pairs.stream().mapToDouble( p -> p[0] ).toArray(), pairs.stream().mapToDouble( p -> p[1] ).toArray() ) );
+                }
+            }
+            problems.addAll( QuantificationGate.checkReplace( newTotals, oldTotals, correlations ) );
+        }
+
+        if ( problems.isEmpty() ) {
+            return null;
+        }
+        if ( !force ) {
+            throw new ImplausibleQuantificationException( ee.getShortName(), problems );
+        }
+        String note = String.join( "; ", problems );
+        log.warn( ee.getShortName() + ": adding the counts anyway, the plausibility checks failed: " + note );
+        return note;
     }
 
     /**

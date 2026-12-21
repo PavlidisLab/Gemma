@@ -3,6 +3,7 @@ package ubic.gemma.core.analysis.preprocess.qc;
 import ubic.gemma.model.expression.experiment.ExpressionExperiment;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Optional;
 
 /**
@@ -30,4 +31,12 @@ public interface SequencingQcMetricsService {
      * @throws IOException if the report exists but cannot be read
      */
     Optional<SequencingQcMetrics> getSequencingQcMetrics( ExpressionExperiment ee ) throws IOException;
+
+    /**
+     * Same as {@link #getSequencingQcMetrics(ExpressionExperiment)}, but reads the report from a file instead of the
+     * one stored for the experiment, for a report that has not been added to it yet.
+     *
+     * @param reportFile the MultiQC report data file, or null to use the experiment's own
+     */
+    Optional<SequencingQcMetrics> getSequencingQcMetrics( ExpressionExperiment ee, @javax.annotation.Nullable Path reportFile ) throws IOException;
 }
