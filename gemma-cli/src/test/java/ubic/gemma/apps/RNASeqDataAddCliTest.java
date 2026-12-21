@@ -18,6 +18,7 @@ import ubic.gemma.cli.util.EntityLocator;
 import ubic.gemma.cli.util.test.BaseCliTest5;
 import ubic.gemma.core.analysis.service.ExpressionDataFileService;
 import ubic.gemma.core.analysis.service.ExpressionMetadataChangelogFileService;
+import ubic.gemma.core.analysis.preprocess.qc.SequencingQcMetricsService;
 import ubic.gemma.core.context.TestComponent;
 import ubic.gemma.core.loader.expression.DataUpdater;
 import ubic.gemma.core.loader.expression.sequencing.SequencingMetadata;
@@ -59,6 +60,11 @@ public class RNASeqDataAddCliTest extends BaseCliTest5 {
         @Scope("prototype")
         public RNASeqDataAddCli rnaSeqDataAddCli() {
             return new RNASeqDataAddCli();
+        }
+
+        @Bean
+        public SequencingQcMetricsService sequencingQcMetricsService() {
+            return mock();
         }
 
         @Bean
@@ -182,7 +188,7 @@ public class RNASeqDataAddCliTest extends BaseCliTest5 {
                 .withArguments( "-e", "GSE000001", "-rpkm", rpkmFile, "-a", "test", "-rlen", "36:paired" )
                 .succeeds();
         ArgumentCaptor<Map<BioAssay, SequencingMetadata>> captor = ArgumentCaptor.captor();
-        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ) );
+        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ), eq( false ) );
         assertThat( captor.getValue() )
                 .hasSize( 4 )
                 .values()
@@ -200,7 +206,7 @@ public class RNASeqDataAddCliTest extends BaseCliTest5 {
                 .withArguments( "-e", "GSE000001", "-rpkm", rpkmFile, "-a", "test", "-rlen", "36:unpaired" )
                 .succeeds();
         ArgumentCaptor<Map<BioAssay, SequencingMetadata>> captor = ArgumentCaptor.captor();
-        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ) );
+        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ), eq( false ) );
         assertThat( captor.getValue() )
                 .hasSize( 4 )
                 .values()
@@ -218,7 +224,7 @@ public class RNASeqDataAddCliTest extends BaseCliTest5 {
                 .withArguments( "-e", "GSE000001", "-rpkm", rpkmFile, "-a", "test", "-rlen", "36" )
                 .succeeds();
         ArgumentCaptor<Map<BioAssay, SequencingMetadata>> captor = ArgumentCaptor.captor();
-        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ) );
+        verify( dataUpdater ).addCountData( same( ee ), same( ad ), isNull(), any(), captor.capture(), eq( false ), eq( false ) );
         assertThat( captor.getValue() )
                 .hasSize( 4 )
                 .values()
