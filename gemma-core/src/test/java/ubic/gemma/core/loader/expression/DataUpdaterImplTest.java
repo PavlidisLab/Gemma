@@ -12,6 +12,7 @@ import ubic.gemma.core.util.matrix.DenseDoubleMatrix;
 import ubic.gemma.core.util.matrix.DoubleMatrix;
 import ubic.gemma.model.common.quantitationtype.*;
 import ubic.gemma.model.expression.arrayDesign.ArrayDesign;
+import ubic.gemma.model.expression.arrayDesign.TechnologyType;
 import ubic.gemma.model.expression.bioAssay.BioAssay;
 import ubic.gemma.model.expression.bioAssayData.BioAssayDimension;
 import ubic.gemma.model.expression.bioAssayData.RawExpressionDataVector;
@@ -227,6 +228,19 @@ public class DataUpdaterImplTest {
         assertThat( ee.getBioAssays() ).hasSize( 3 );
         verify( experimentService, never() ).update( any( ExpressionExperiment.class ) );
         verify( bioAssayService, never() ).remove( any( BioAssay.class ) );
+    }
+
+    /**
+     * Declared LINEAR, but the values are on a log2 scale: processing refuses that, so replacing must not start.
+     */
+    @Test
+    public void testReplaceDataRefusesAMicroarrayQuantitationTypeThatContradictsTheValuesAndChangesNothing() {
+        platform.setTechnologyType( TechnologyType.ONECOLOR );
+        assertThatThrownBy( () -> dataUpdater.replaceData( ee, platform, doubleQt( "test data" ), matrix( "gene1", "gene2" ) ) )
+                .isInstanceOf( ImplausibleQuantificationException.class )
+                .hasMessageContaining( "nothing was changed" );
+        verify( experimentService, never() ).replaceAllRawDataVectors( any(), anyCollection() );
+        verifyNoInteractions( preprocessorService );
     }
 
     private Map<BioAssay, SequencingMetadata> uniquelyMapped( long reads ) {

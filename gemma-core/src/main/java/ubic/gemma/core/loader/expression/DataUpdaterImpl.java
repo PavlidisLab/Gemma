@@ -26,6 +26,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ubic.gemma.core.util.matrix.DenseDoubleMatrix;
 import ubic.gemma.core.util.matrix.DoubleMatrix;
+import ubic.gemma.core.analysis.preprocess.convert.QuantitationTypeConversionException;
+import ubic.gemma.core.analysis.preprocess.convert.QuantitationTypeConversionUtils;
+import ubic.gemma.core.analysis.preprocess.detect.QuantitationTypeDetectionException;
 import ubic.gemma.core.util.math.DescriptiveWithMissing;
 import ubic.gemma.core.util.math.MatrixStats;
 import ubic.gemma.core.analysis.preprocess.PreprocessorService;
@@ -762,6 +765,15 @@ public class DataUpdaterImpl implements DataUpdater {
 
         QuantitationType qt = qts.iterator().next();
         qt.setIsPreferred( true );
+
+        // The processed data is rebuilt from the raw data straight after this, and that step refuses data whose
+        // quantitation type disagrees with the values. Run the same check now: past replaceAllRawDataVectors the old
+        // data is gone and a refusal there leaves the experiment without processed data.
+        try {
+            QuantitationTypeConversionUtils.ensureLog2Scale( data, false );
+        } catch ( QuantitationTypeDetectionException | QuantitationTypeConversionException e ) {
+            throw new ImplausibleQuantificationException( ee.getShortName(), Collections.singletonList( e.getMessage() ) );
+        }
 
         Collection<RawExpressionDataVector> vectors = this.makeNewVectors( ee, targetPlatform, data, qt );
         if ( vectors.isEmpty() ) {
