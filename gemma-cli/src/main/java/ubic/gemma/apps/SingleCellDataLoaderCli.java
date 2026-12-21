@@ -92,6 +92,8 @@ public class SingleCellDataLoaderCli extends ExpressionExperimentManipulatingCLI
             ANNDATA_CELL_TYPE_URI_FACTOR_NAME_OPTION = ANNDATA_OPTION_PREFIX + "CellTypeUriFactorName",
             ANNDATA_IGNORE_CELL_TYPE_FACTOR_OPTION = ANNDATA_OPTION_PREFIX + "IgnoreCellTypeFactor",
             ANNDATA_UNKNOWN_CELL_TYPE_INDICATOR_OPTION = ANNDATA_OPTION_PREFIX + "UnknownCellTypeIndicator",
+            ANNDATA_GENE_ID_COLUMN_NAME_OPTION = ANNDATA_OPTION_PREFIX + "GeneIdColumnName",
+            HGNC_FILE_OPTION = "hgncFile",
             ANNDATA_TRANSPOSE_OPTION = ANNDATA_OPTION_PREFIX + "Transpose",
             ANNDATA_NO_TRANSPOSE_OPTION = ANNDATA_OPTION_PREFIX + "NoTranspose",
             ANNDATA_USE_X_OPTION = ANNDATA_OPTION_PREFIX + "UseX",
@@ -196,6 +198,8 @@ public class SingleCellDataLoaderCli extends ExpressionExperimentManipulatingCLI
     private boolean annDataIgnoreCellTypeFactor;
     @Nullable
     private Boolean annDataTranspose;
+    private String annDataGeneIdColumnName;
+    private Path hgncFile;
     @Nullable
     private Boolean annDataUseRawX;
     private boolean annDataUseCellXGenePreset;
@@ -337,6 +341,10 @@ public class SingleCellDataLoaderCli extends ExpressionExperimentManipulatingCLI
         OptionsUtils.addAutoOption( options,
                 ANNDATA_TRANSPOSE_OPTION, "anndata-transpose", "Transpose the data matrix.",
                 ANNDATA_NO_TRANSPOSE_OPTION, "anndata-no-transpose", "Do not transpose the data matrix." );
+        options.addOption( ANNDATA_GENE_ID_COLUMN_NAME_OPTION, "anndata-gene-id-column-name", true, "Column of the genes dataframe to identify genes by (NCBI or Ensembl IDs), when the index holds symbols. Rows without a value there are identified by the index." );
+        options.addOption( Option.builder( HGNC_FILE_OPTION ).longOpt( "hgnc-file" ).hasArg().type( Path.class )
+                .desc( "HGNC gene table (hgnc_complete_set.txt). A symbol that matches nothing is read as a previous symbol when exactly one gene had it; aliases are not used. Human only." )
+                .get() );
         options.addOption( ANNDATA_CELLXGENE_PRESET, "anndata-cellxgene-preset", false, "Use the CELLxGENE preset." );
 
         // for MEX
@@ -453,6 +461,7 @@ public class SingleCellDataLoaderCli extends ExpressionExperimentManipulatingCLI
         // applies to both cell type assignments and other cell-level characteristics
         inferSamplesFromCellIdsOverlap = hasOption( commandLine, INFER_SAMPLES_FROM_CELL_IDS_OVERLAP_OPTION,
                 requires( anyOf( toBeSet( CELL_TYPE_ASSIGNMENT_FILE_OPTION ), toBeSet( OTHER_CELL_LEVEL_CHARACTERISTICS_FILE_OPTION ) ) ) );
+        hgncFile = commandLine.getParsedOptionValue( HGNC_FILE_OPTION );
         ignoreUnmatchedCellIds = hasOption( commandLine, IGNORE_UNMATCHED_CELL_IDS_OPTION,
                 requires( anyOf( toBeSet( CELL_TYPE_ASSIGNMENT_FILE_OPTION ), toBeSet( OTHER_CELL_LEVEL_CHARACTERISTICS_FILE_OPTION ) ) ) );
 
@@ -474,6 +483,7 @@ public class SingleCellDataLoaderCli extends ExpressionExperimentManipulatingCLI
             annDataIgnoreCellTypeFactor = commandLine.hasOption( ANNDATA_IGNORE_CELL_TYPE_FACTOR_OPTION );
             annDataTranspose = getAutoOptionValue( commandLine, ANNDATA_TRANSPOSE_OPTION, ANNDATA_NO_TRANSPOSE_OPTION );
             annDataUseRawX = getAutoOptionValue( commandLine, ANNDATA_USE_RAW_X_OPTION, ANNDATA_USE_X_OPTION );
+            annDataGeneIdColumnName = commandLine.getOptionValue( ANNDATA_GENE_ID_COLUMN_NAME_OPTION );
             if ( cellTypeAssignmentFile != null && annDataCellTypeFactorName != null ) {
                 throw new ParseException( String.format( "The -%s option would override the value of -%s.",
                         CELL_TYPE_ASSIGNMENT_FILE_OPTION, ANNDATA_CELL_TYPE_FACTOR_NAME_OPTION ) );
@@ -622,7 +632,8 @@ public class SingleCellDataLoaderCli extends ExpressionExperimentManipulatingCLI
                     .ignoreCellTypeFactor( annDataIgnoreCellTypeFactor )
                     .unknownCellTypeIndicator( annDataUnknownCellTypeIndicator )
                     .transpose( annDataTranspose )
-                    .useRawX( annDataUseRawX );
+                    .useRawX( annDataUseRawX )
+                    .geneIdColumnName( annDataGeneIdColumnName );
         } else if ( dataType == SingleCellDataType.MEX ) {
             configBuilder = MexSingleCellDataLoaderConfig.builder()
                     .allowMappingDesignElementsToGeneSymbols( mexAllowMappingDesignElementsToGeneSymbols )
@@ -650,6 +661,7 @@ public class SingleCellDataLoaderCli extends ExpressionExperimentManipulatingCLI
                 .markQuantitationTypeAsPreferred( preferredQt )
                 .transformExecutor( transformExecutor )
                 .console( getCliContext().getConsole() );
+        configBuilder.hgncFile( hgncFile );
         if ( renamingFile != null ) {
             configBuilder.renamingFile( renamingFile );
         }

@@ -37,6 +37,9 @@ public class AnnDataSingleCellDataLoaderConfigurer extends AbstractAnnDataSingle
     public AnnDataSingleCellDataLoader configureLoader( SingleCellDataLoaderConfig config ) {
         AnnDataSingleCellDataLoader loader = super.configureLoader( config );
         loader.setBioAssayToSampleNameMapper( bioAssayMapper );
+        if ( config instanceof AnnDataSingleCellDataLoaderConfig ) {
+            loader.setGeneIdColumnName( ( ( AnnDataSingleCellDataLoaderConfig ) config ).getGeneIdColumnName() );
+        }
         return loader;
     }
 }

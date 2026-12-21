@@ -476,10 +476,23 @@ public class SingleCellDataLoaderServiceImpl implements SingleCellDataLoaderServ
             Set<String> genes = loader.getGenes();
             platform = arrayDesignService.thawCompositeSequences( platform );
             List<DesignElementMapper> mappers = createElementsMappers( platform );
+            PreviousSymbolDesignElementMapper previousSymbols = null;
+            if ( config.getHgncFile() != null ) {
+                Assert.isTrue( "human".equalsIgnoreCase( platform.getPrimaryTaxon().getCommonName() ), "HGNC symbols can only be used for human data." );
+                previousSymbols = PreviousSymbolDesignElementMapper.create( HgncPreviousSymbols.read( config.getHgncFile() ),
+                        mappers, platform.getCompositeSequences(), genes );
+                // after the official symbols, ahead of the gene names
+                mappers.add( mappers.size() - 1, previousSymbols );
+            }
             mapper = chain( mappers );
             GeneIdentifierMappingReport mapping = new GeneIdentifierMappingReport( mappers, platform.getCompositeSequences(), genes );
             mappingDetails = String.format( "Genes are mapped by %s. %.2f%% of genes are mapped and %.2f%% of the platform elements are covered. %s",
                     mapper.getName(), 100.0 * mapping.getOverlap(), 100.0 * mapping.getCoverage(), mapping.summarize( 20 ) );
+            if ( previousSymbols != null && !previousSymbols.getRenames().isEmpty() ) {
+                mappingDetails += " Read as a previous HGNC symbol: " + previousSymbols.getRenames().entrySet().stream()
+                        .map( e -> e.getKey() + " as " + e.getValue() )
+                        .collect( Collectors.joining( ", " ) ) + ".";
+            }
             log.info( mappingDetails );
             if ( !mapping.getAmbiguous().isEmpty() ) {
                 log.warn( "Ambiguous gene identifiers, not stored: " + String.join( ", ", mapping.getAmbiguous() ) );

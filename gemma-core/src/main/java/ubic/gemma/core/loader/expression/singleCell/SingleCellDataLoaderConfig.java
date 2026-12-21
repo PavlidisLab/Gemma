@@ -43,6 +43,14 @@ public class SingleCellDataLoaderConfig extends SequencingDataLoaderConfig {
     private Path cellTypeAssignmentFile;
 
     /**
+     * HGNC gene table used to read a symbol that matches nothing as a previous symbol of a gene. Human data only.
+     *
+     * @see ubic.gemma.core.loader.util.mapper.HgncPreviousSymbols
+     */
+    @Nullable
+    private Path hgncFile;
+
+    /**
      * A name to use for the cell type assignment.
      * <p>
      * If null, it is left to the specific loader to decide the name.
