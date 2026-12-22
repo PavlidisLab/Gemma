@@ -16,6 +16,7 @@ import ubic.gemma.model.common.auditAndSecurity.Contact;
 import ubic.gemma.model.common.auditAndSecurity.curation.Ticket;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketEvent;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketPriority;
+import ubic.gemma.model.common.auditAndSecurity.curation.TicketProgressValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSearchHitValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSummaryForTargetValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketState;
@@ -335,4 +336,16 @@ public interface TicketService extends BaseService<Ticket> {
      */
     List<TicketSearchHitValueObject> searchTickets( String query, boolean openOnly,
             @Nullable Long callerContactId, int limit );
+
+    /**
+     * One progress row per ticket whose title starts with {@code titlePrefix}: owner, state, priority, due date,
+     * target counts by status and the latest comment. Backs {@code GET /tickets/progress}. See
+     * {@link TicketDao#findProgressByTitlePrefix}.
+     *
+     * @param titlePrefix   required, non-blank
+     * @param commentPrefix when non-null and non-blank, restricts {@code latestComment} to comments starting with it
+     * @param limit         maximum tickets; must be greater than zero
+     */
+    List<TicketProgressValueObject> getProgress( String titlePrefix, boolean openOnly, @Nullable String commentPrefix,
+            int limit );
 }

@@ -16,6 +16,7 @@ import ubic.gemma.model.common.auditAndSecurity.Contact;
 import ubic.gemma.model.common.auditAndSecurity.curation.Ticket;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketEvent;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketPriority;
+import ubic.gemma.model.common.auditAndSecurity.curation.TicketProgressValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSearchHitValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSummaryForTargetValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketState;
@@ -306,4 +307,20 @@ public interface TicketDao extends BaseDao<Ticket> {
      */
     List<TicketSearchHitValueObject> findSearchHitsByTitle( String titleFragment, boolean openOnly,
             @Nullable Long scratchpadOwnerId, int limit );
+
+    /**
+     * Progress rows for the tickets whose title starts with {@code titlePrefix} (case-insensitive,
+     * {@code LIKE} wildcards escaped), most recently updated first. Scratchpads are never included.
+     * <p>
+     * Everything is computed by the database and no {@code TicketTarget} or {@code TicketEvent} entity is
+     * loaded: one query for the tickets, one grouped count over their targets, and one single-row lookup per
+     * ticket for its latest comment.
+     *
+     * @param openOnly      if true, only OPEN/IN_PROGRESS tickets
+     * @param commentPrefix when non-null, {@code latestComment} is the latest comment whose stored text starts
+     *                      with this (also when the text is stored as a JSON string, i.e. after a leading quote)
+     * @param limit         max tickets; must be greater than zero
+     */
+    List<TicketProgressValueObject> findProgressByTitlePrefix( String titlePrefix, boolean openOnly,
+            @Nullable String commentPrefix, int limit );
 }
