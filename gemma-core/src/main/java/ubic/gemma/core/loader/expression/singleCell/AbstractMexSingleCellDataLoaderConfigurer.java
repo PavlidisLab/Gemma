@@ -199,10 +199,10 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
     /**
      * Share of barcodes under {@link #EMPTY_DROPLET_UMI_FLOOR} at or above which a sample counts as unfiltered.
      * <p>
-     * Provisional: unfiltered samples seen so far sit near 70% and filtered ones at 0.5% or less, so anything
-     * between is a safe choice, but it has not been validated on a wider set of samples.
+     * Provisional. GSE247339 (unfiltered, 41 samples) ranges from 0.44 to 0.85 (median 0.67); the other GEO MEX
+     * studies checked so far are at most 0.005. Filtered low-depth data (e.g. snRNA) has not been measured.
      */
-    static final double UNFILTERED_UMI_SHARE_CUTOFF = 0.5;
+    static final double UNFILTERED_UMI_SHARE_CUTOFF = 0.2;
 
     /**
      * Detect if a MEX dataset is unfiltered, from its matrix alone.
