@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-import static ubic.gemma.core.loader.util.MatrixMarketUtils.getNonEmptyColumns;
+import static ubic.gemma.core.loader.util.MatrixMarketUtils.getColumnSums;
 import static ubic.gemma.core.loader.util.MatrixMarketUtils.readMatrixMarketFromPath;
 import static ubic.gemma.core.util.concurrent.FutureUtils.parallelMapRange;
 
@@ -192,26 +192,82 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
     }
 
     /**
-     * Detect if a MEX dataset is unfiltered.
+     * UMI total below which a barcode is treated as an empty droplet, the floor EmptyDrops starts from.
+     */
+    static final double EMPTY_DROPLET_UMI_FLOOR = 500;
+
+    /**
+     * Share of barcodes under {@link #EMPTY_DROPLET_UMI_FLOOR} at or above which a sample counts as unfiltered.
+     * <p>
+     * Provisional: unfiltered samples seen so far sit near 70% and filtered ones at 0.5% or less, so anything
+     * between is a safe choice, but it has not been validated on a wider set of samples.
+     */
+    static final double UNFILTERED_UMI_SHARE_CUTOFF = 0.5;
+
+    /**
+     * Detect if a MEX dataset is unfiltered, from its matrix alone.
      */
     protected boolean detectUnfiltered( String sampleName, Path sampleDir ) {
+        return decideUnfiltered( sampleName, sampleDir, null );
+    }
+
+    /**
+     * Decide whether a sample is unfiltered.
+     * <p>
+     * The matrix decides: the share of barcodes under {@link #EMPTY_DROPLET_UMI_FLOOR} UMIs is compared with
+     * {@link #UNFILTERED_UMI_SHARE_CUTOFF}. The description is a secondary hint, used only when the matrix cannot
+     * be read, and when the two disagree both are logged and the matrix wins. The decision, the signal that made it
+     * and the UMI share are logged for every sample so a later audit does not have to infer them.
+     *
+     * @param descriptionSaysUnfiltered what the sample's description says (true unfiltered, false filtered), or null
+     *                                  when it says neither or there is no description
+     */
+    protected final boolean decideUnfiltered( String sampleName, Path sampleDir, @Nullable Boolean descriptionSaysUnfiltered ) {
         Path matrixFile = sampleDir.resolve( "matrix.mtx.gz" );
-        log.info( "Computing the number of used columns from " + matrixFile + "..." );
-        int numColumns;
-        try ( MatrixVectorReader mvr = readMatrixMarketFromPath( matrixFile ) ) {
-            MatrixInfo matrixInfo = mvr.readMatrixInfo();
-            MatrixSize size = mvr.readMatrixSize( matrixInfo );
-            numColumns = size.numColumns();
-        } catch ( IOException e ) {
-            throw new RuntimeException( "Failed to read " + matrixFile + ": " + ExceptionUtils.getRootCauseMessage( e ), e );
+        Double share = null;
+        if ( Files.exists( matrixFile ) ) {
+            try {
+                share = fractionOfBarcodesBelowUmiFloor( matrixFile );
+            } catch ( IOException e ) {
+                if ( descriptionSaysUnfiltered == null ) {
+                    throw new RuntimeException( "Failed to read " + matrixFile + ": " + ExceptionUtils.getRootCauseMessage( e ), e );
+                }
+                log.warn( sampleName + ": failed to read " + matrixFile + ", will rely on the description: " + ExceptionUtils.getRootCauseMessage( e ) );
+            }
+        } else if ( descriptionSaysUnfiltered == null ) {
+            throw new RuntimeException( "Failed to read " + matrixFile + ": no such file." );
         }
-        int[] nonEmptyCellIndices;
-        try {
-            nonEmptyCellIndices = getNonEmptyColumns( matrixFile );
-        } catch ( IOException e ) {
-            throw new RuntimeException( "Failed to read " + matrixFile + ": " + ExceptionUtils.getRootCauseMessage( e ), e );
+        if ( share == null ) {
+            log.info( sampleName + ": 10x filter decision unfiltered=" + descriptionSaysUnfiltered + " signal=description umiShareBelow" + ( int ) EMPTY_DROPLET_UMI_FLOOR + "=unavailable" );
+            return descriptionSaysUnfiltered;
         }
-        return nonEmptyCellIndices.length < numColumns;
+        boolean unfiltered = share >= UNFILTERED_UMI_SHARE_CUTOFF;
+        if ( descriptionSaysUnfiltered != null && descriptionSaysUnfiltered != unfiltered ) {
+            log.warn( String.format( "%s: the description says %s but %.1f%% of barcodes have under %d UMIs; following the matrix.",
+                    sampleName, descriptionSaysUnfiltered ? "unfiltered" : "filtered", share * 100, ( int ) EMPTY_DROPLET_UMI_FLOOR ) );
+        }
+        log.info( String.format( "%s: 10x filter decision unfiltered=%s signal=umi-distribution description=%s umiShareBelow%d=%.4f cutoff=%.2f",
+                sampleName, unfiltered, descriptionSaysUnfiltered == null ? "silent" : descriptionSaysUnfiltered ? "unfiltered" : "filtered",
+                ( int ) EMPTY_DROPLET_UMI_FLOOR, share, UNFILTERED_UMI_SHARE_CUTOFF ) );
+        return unfiltered;
+    }
+
+    /**
+     * Share of the matrix's barcodes (columns) whose UMI total is under {@link #EMPTY_DROPLET_UMI_FLOOR}, counting
+     * barcodes with no entries.
+     */
+    static double fractionOfBarcodesBelowUmiFloor( Path matrixFile ) throws IOException {
+        double[] totals = getColumnSums( matrixFile );
+        if ( totals.length == 0 ) {
+            return 0;
+        }
+        int below = 0;
+        for ( double t : totals ) {
+            if ( t < EMPTY_DROPLET_UMI_FLOOR ) {
+                below++;
+            }
+        }
+        return ( double ) below / totals.length;
     }
 
     /**

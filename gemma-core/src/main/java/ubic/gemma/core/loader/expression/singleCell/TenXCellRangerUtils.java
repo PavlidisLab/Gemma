@@ -14,6 +14,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -32,18 +33,45 @@ public class TenXCellRangerUtils {
         return Strings.CI.containsAny( description, "cellranger", "cell ranger" );
     }
 
+    private static final Pattern FILTERED_PATTERN = Pattern.compile( "(?<![A-Za-z0-9])filtered_feature_bc_matrix", Pattern.CASE_INSENSITIVE );
+
+    private static final Pattern UNFILTERED_PATTERN = Pattern.compile(
+            "(?<![A-Za-z0-9])(raw_feature_bc_matrix|raw[\\s_-]+(feature[\\s_-]*(barcode[\\s_-]*)?)?matri(x|ces)|unfiltered)(?![A-Za-z0-9])",
+            Pattern.CASE_INSENSITIVE );
+
     /**
      * Detect if a description (i.e. a GEO data processing section) indicates that the data is filtered.
      */
     public static boolean detect10xFiltered( String description ) {
-        return Strings.CI.containsAny( description, "filtered_feature_bc_matrix" );
+        // not a substring match: "unfiltered_feature_bc_matrix" contains "filtered_feature_bc_matrix"
+        return FILTERED_PATTERN.matcher( description ).find();
     }
 
     /**
      * Detect if a description (i.e. a GEO data processing section) indicates that the data is unfiltered.
+     * <p>
+     * Only specific phrases count ({@code raw_feature_bc_matrix}, "raw matrix", "unfiltered"), matched on word
+     * boundaries. The bare word "raw" does not: "raw reads" is not a raw matrix. A description naming
+     * {@code filtered_feature_bc_matrix} is not unfiltered.
      */
     public static boolean detect10xUnfiltered( String description ) {
-        return Strings.CI.containsAny( description, "raw", "unfiltered", "raw_feature_bc_matrix" );
+        return !detect10xFiltered( description ) && UNFILTERED_PATTERN.matcher( description ).find();
+    }
+
+    /**
+     * What a description says about filtering: true for unfiltered, false for filtered, null when it says neither.
+     */
+    @Nullable
+    public static Boolean detect10xUnfilteredFromDescription( @Nullable String description ) {
+        if ( description == null ) {
+            return null;
+        } else if ( detect10xFiltered( description ) ) {
+            return false;
+        } else if ( detect10xUnfiltered( description ) ) {
+            return true;
+        } else {
+            return null;
+        }
     }
 
     public static boolean detect10xFromMexFile( Path mexFile ) {

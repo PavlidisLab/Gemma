@@ -56,14 +56,8 @@ public class GeoMexSingleCellDataLoaderConfigurer extends AbstractMexSingleCellD
 
     @Override
     protected boolean detectUnfiltered( String sampleName, Path sampleDir ) {
-        if ( TenXCellRangerUtils.detect10xUnfiltered( getGeoSample( sampleName ).getDataProcessing() ) ) {
-            return true;
-        } else if ( TenXCellRangerUtils.detect10xFiltered( getGeoSample( sampleName ).getDataProcessing() ) ) {
-            return false;
-        } else {
-            log.warn( "Failed to detect if " + sampleName + " is unfiltered from its GEO metadata, will have to lookup the MEX file." );
-            return super.detectUnfiltered( sampleName, sampleDir );
-        }
+        return decideUnfiltered( sampleName, sampleDir,
+                TenXCellRangerUtils.detect10xUnfilteredFromDescription( getGeoSample( sampleName ).getDataProcessing() ) );
     }
 
     @Override

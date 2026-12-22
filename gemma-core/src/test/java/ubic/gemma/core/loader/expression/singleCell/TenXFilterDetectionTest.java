@@ -1,0 +1,138 @@
+package ubic.gemma.core.loader.expression.singleCell;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import javax.annotation.Nullable;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.List;
+import java.util.zip.GZIPOutputStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Detection of unfiltered 10x MEX data: the matrix's UMI distribution decides, the description is a secondary hint.
+ */
+public class TenXFilterDetectionTest {
+
+    @TempDir
+    Path tmp;
+
+    private static class Configurer extends AbstractMexSingleCellDataLoaderConfigurer {
+
+        Configurer() {
+            super( null );
+        }
+
+        boolean decide( Path dir, @Nullable Boolean description ) {
+            return decideUnfiltered( "GSM1", dir, description );
+        }
+
+        @Override
+        protected List<String> getSampleNames() {
+            return Collections.emptyList();
+        }
+
+        @Override
+        protected List<Path> getSampleDirs() {
+            return Collections.emptyList();
+        }
+
+        @Override
+        protected String detect10xGenome( String sampleName, Path sampleDir ) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Nullable
+        @Override
+        protected String detect10xChemistry( String sampleName, Path sampleDir ) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /**
+     * Write a matrix with {@code heavy} barcodes of 1,000 UMIs, {@code light} of 5 UMIs and {@code empty} with none.
+     */
+    private Path writeMatrix( String name, int heavy, int light, int empty ) throws IOException {
+        Path dir = Files.createDirectory( tmp.resolve( name ) );
+        int columns = heavy + light + empty;
+        try ( Writer w = new OutputStreamWriter( new GZIPOutputStream( Files.newOutputStream( dir.resolve( "matrix.mtx.gz" ) ) ), StandardCharsets.UTF_8 ) ) {
+            w.write( "%%MatrixMarket matrix coordinate integer general\n" );
+            w.write( "2 " + columns + " " + ( 2 * ( heavy + light ) ) + "\n" );
+            for ( int c = 1; c <= heavy + light; c++ ) {
+                int umis = c <= heavy ? 500 : 3; // two genes per barcode: 1,000 and 6 UMIs in total
+                w.write( "1 " + c + " " + umis + "\n" );
+                w.write( "2 " + c + " " + ( c <= heavy ? 500 : 2 ) + "\n" );
+            }
+        }
+        return dir;
+    }
+
+    @Test
+    public void share_countsLightAndEmptyBarcodes() throws IOException {
+        Path dir = writeMatrix( "a", 30, 50, 20 );
+        assertThat( AbstractMexSingleCellDataLoaderConfigurer.fractionOfBarcodesBelowUmiFloor( dir.resolve( "matrix.mtx.gz" ) ) )
+                .isEqualTo( 0.7 );
+    }
+
+    @Test
+    public void matrixDecides_rawTextSayingFiltered_isStillUnfiltered() throws IOException {
+        // the GSE247339 shape: about 70% of barcodes under the floor, no text that says so
+        Path dir = writeMatrix( "raw", 30, 70, 0 );
+        Configurer c = new Configurer();
+        assertThat( c.decide( dir, null ) ).isTrue();
+        assertThat( c.decide( dir, false ) ).isTrue();
+        assertThat( c.decide( dir, true ) ).isTrue();
+    }
+
+    @Test
+    public void matrixDecides_filteredMatrixIsNotRefilteredWhateverTheTextSays() throws IOException {
+        Path dir = writeMatrix( "filtered", 995, 5, 0 );
+        Configurer c = new Configurer();
+        assertThat( c.decide( dir, null ) ).isFalse();
+        assertThat( c.decide( dir, true ) ).isFalse();
+        assertThat( c.decide( dir, false ) ).isFalse();
+    }
+
+    @Test
+    public void descriptionIsUsedWhenThereIsNoMatrix() throws IOException {
+        Path dir = Files.createDirectory( tmp.resolve( "empty" ) );
+        Configurer c = new Configurer();
+        assertThat( c.decide( dir, true ) ).isTrue();
+        assertThat( c.decide( dir, false ) ).isFalse();
+        assertThatThrownBy( () -> c.decide( dir, null ) ).isInstanceOf( RuntimeException.class );
+    }
+
+    @Test
+    public void text_rawReadsIsNotAnUnfilteredMatrix() {
+        assertThat( TenXCellRangerUtils.detect10xUnfiltered( "Raw reads were aligned with Cell Ranger." ) ).isFalse();
+        assertThat( TenXCellRangerUtils.detect10xUnfiltered( "Sequences were processed with the raw data pipeline" ) ).isFalse();
+        assertThat( TenXCellRangerUtils.detect10xUnfiltered( "withdrawn, strawberry" ) ).isFalse();
+    }
+
+    @Test
+    public void text_specificPhrasesAreUnfiltered() {
+        assertThat( TenXCellRangerUtils.detect10xUnfiltered( "Files: raw_feature_bc_matrix.h5" ) ).isTrue();
+        assertThat( TenXCellRangerUtils.detect10xUnfiltered( "The raw matrix was used" ) ).isTrue();
+        assertThat( TenXCellRangerUtils.detect10xUnfiltered( "Raw feature-barcode matrices" ) ).isTrue();
+        assertThat( TenXCellRangerUtils.detect10xUnfiltered( "unfiltered counts" ) ).isTrue();
+        assertThat( TenXCellRangerUtils.detect10xUnfiltered( "Unfiltered_feature_bc_matrix" ) ).isTrue();
+    }
+
+    @Test
+    public void text_filteredFeatureMatrixWins() {
+        String both = "Used filtered_feature_bc_matrix, not the raw_feature_bc_matrix.";
+        assertThat( TenXCellRangerUtils.detect10xUnfiltered( both ) ).isFalse();
+        assertThat( TenXCellRangerUtils.detect10xUnfilteredFromDescription( both ) ).isFalse();
+        assertThat( TenXCellRangerUtils.detect10xUnfilteredFromDescription( "raw_feature_bc_matrix" ) ).isTrue();
+        assertThat( TenXCellRangerUtils.detect10xUnfilteredFromDescription( "aligned with STAR" ) ).isNull();
+        assertThat( TenXCellRangerUtils.detect10xUnfilteredFromDescription( null ) ).isNull();
+    }
+}

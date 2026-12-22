@@ -94,4 +94,26 @@ public class MatrixMarketUtils {
                     .toArray();
         }
     }
+
+    /**
+     * Sum the values of every column of a coordinate matrix, i.e. the UMI total of every barcode of a MEX matrix.
+     *
+     * @return one total per column, zero for columns with no entries
+     */
+    public static double[] getColumnSums( Path path ) throws IOException {
+        try ( MatrixVectorReader reader = readMatrixMarketFromPath( path ) ) {
+            MatrixInfo matrixInfo = reader.readMatrixInfo();
+            MatrixSize size = reader.readMatrixSize( matrixInfo );
+            int[] rows = new int[size.numEntries()];
+            int[] columns = new int[size.numEntries()];
+            double[] data = new double[size.numEntries()];
+            reader.readCoordinate( rows, columns, data );
+            double[] sums = new double[size.numColumns()];
+            for ( int k = 0; k < columns.length; k++ ) {
+                // mtx is 1-based
+                sums[columns[k] - 1] += data[k];
+            }
+            return sums;
+        }
+    }
 }
