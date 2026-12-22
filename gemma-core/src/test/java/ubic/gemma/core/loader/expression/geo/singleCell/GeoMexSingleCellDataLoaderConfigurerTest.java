@@ -139,9 +139,18 @@ public class GeoMexSingleCellDataLoaderConfigurerTest extends BaseTest5 {
 
     @Test
     public void testGSE255369() throws IOException {
-        // data is not in GEO, so just use an empty placeholder
+        // data is not in GEO, so just use a small placeholder matrix. The sample's description mentions both the
+        // filtered and the raw matrix ("filter UMI and raw UMI"), so it cannot decide: the matrix does, and 70% of
+        // its barcodes have under 500 UMIs.
         Path mexDir = Files.createTempDirectory( "GSE255369" );
-        Path sampleDir = mexDir.resolve( "GSM8070652" );
+        Path sampleDir = Files.createDirectory( mexDir.resolve( "GSM8070652" ) );
+        try ( java.io.Writer w = new java.io.OutputStreamWriter( new java.util.zip.GZIPOutputStream( Files.newOutputStream( sampleDir.resolve( "matrix.mtx.gz" ) ) ), java.nio.charset.StandardCharsets.UTF_8 ) ) {
+            w.write( "%%MatrixMarket matrix coordinate integer general\n" );
+            w.write( "1 10 10\n" );
+            for ( int c = 1; c <= 10; c++ ) {
+                w.write( "1 " + c + " " + ( c <= 3 ? 1000 : 5 ) + "\n" );
+            }
+        }
         GeoSeries series = readSeriesFromGeo( "GSE255369" );
         series.getSamples().stream()
                 .filter( s -> s.getGeoAccession() != null && s.getGeoAccession().equals( "GSM8070652" ) )
