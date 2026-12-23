@@ -204,7 +204,7 @@ public class DataUpdaterImplTest {
     @Test
     public void testLog2cpmFromCountsReportsAFailureAndRestoresTheCountsAsPreferred() {
         QuantitationType countQt = countQt();
-        when( rawExpressionDataVectorService.find( countQt ) ).thenReturn( countVectors( countQt ) );
+        when( rawExpressionDataVectorService.findAndThaw( countQt ) ).thenReturn( countVectors( countQt ) );
         doThrow( new RuntimeException( "database unavailable" ) )
                 .doNothing()
                 .when( qtService ).update( countQt );
@@ -221,7 +221,7 @@ public class DataUpdaterImplTest {
     @Test
     public void testLog2cpmFromCountsLeavesTheCountsNonPreferredWhenOnlyPostprocessingFails() {
         QuantitationType countQt = countQt();
-        when( rawExpressionDataVectorService.find( countQt ) ).thenReturn( countVectors( countQt ) );
+        when( rawExpressionDataVectorService.findAndThaw( countQt ) ).thenReturn( countVectors( countQt ) );
         RawDataPostprocessingException failure = new RawDataPostprocessingException( ee, "added", new RuntimeException( "PCA failed" ) );
         doThrow( failure ).when( self ).addData( same( ee ), same( platform ), any() );
 

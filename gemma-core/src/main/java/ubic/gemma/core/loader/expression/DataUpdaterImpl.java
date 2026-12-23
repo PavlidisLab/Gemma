@@ -369,7 +369,7 @@ public class DataUpdaterImpl implements DataUpdater {
          * Get the count data; Make sure it is currently preferred (so we don't do this twice by accident)
          * We need to do this from the Raw data, not the data that has been normalized etc.
          */
-        Collection<RawExpressionDataVector> counts = rawExpressionDataVectorService.find( qt );
+        Collection<RawExpressionDataVector> counts = rawExpressionDataVectorService.findAndThaw( qt );
         ExpressionDataDoubleMatrix countMatrix = new ExpressionDataDoubleMatrix( ee, counts );
 
         try {
@@ -919,7 +919,7 @@ public class DataUpdaterImpl implements DataUpdater {
                 .filter( qt -> qt.getType() == StandardQuantitationType.COUNT && qt.getScale() == ScaleType.COUNT )
                 .findFirst().orElse( null );
         if ( oldCountQt != null ) {
-            ExpressionDataDoubleMatrix old = new ExpressionDataDoubleMatrix( ee, rawExpressionDataVectorService.find( oldCountQt ) );
+            ExpressionDataDoubleMatrix old = new ExpressionDataDoubleMatrix( ee, rawExpressionDataVectorService.findAndThaw( oldCountQt ) );
             Map<String, Integer> oldRows = new HashMap<>();
             for ( int i = 0; i < old.rows(); i++ ) {
                 oldRows.put( old.getDesignElementForRow( i ).getName(), i );
