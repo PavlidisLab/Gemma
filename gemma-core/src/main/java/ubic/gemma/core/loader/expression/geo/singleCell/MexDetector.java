@@ -723,13 +723,34 @@ public class MexDetector extends AbstractSingleCellDetector implements ArchiveBa
         }
     }
 
-    private Set<String> mergeSupplementaryFiles( GeoSeries series, GeoSample sample ) {
+    /**
+     * Merge the series-level supplementary files into a sample's.
+     * <p>
+     * A series-level file is shared by every sample, so only what samples can legitimately share is merged: a features
+     * file, or anything at all when the series has a single sample. Series-level barcodes, matrices and archives are
+     * left out, otherwise each sample that has no MEX files of its own is given the same matrix (as in GSE224955, whose
+     * samples only have per-sample .h5 files next to a series-level counts archive).
+     */
+    Set<String> mergeSupplementaryFiles( GeoSeries series, GeoSample sample ) {
         Set<String> mergedSupplementaryFiles = new HashSet<>( sample.getSupplementaryFiles() );
+        boolean singleSample = series.getSamples().size() <= 1;
+        List<String> left = new ArrayList<>();
         series.getSupplementaryFiles().stream()
                 // omit this, otherwise it might get looked up, and it's redundant since it contains the supplementary
                 // materials from all the samples
                 .filter( f -> !f.endsWith( "_RAW.tar" ) )
-                .forEach( mergedSupplementaryFiles::add );
+                .forEach( f -> {
+                    if ( singleSample || isMexFile( f, MexFileType.FEATURES ) ) {
+                        mergedSupplementaryFiles.add( f );
+                    } else if ( isMexFile( f, MexFileType.BARCODES ) || isMexFile( f, MexFileType.MATRIX ) || isSupportedArchive( f ) ) {
+                        left.add( f );
+                    }
+                } );
+        if ( !left.isEmpty() ) {
+            log.warn( sample.getGeoAccession() + ": Not using the series-level files " + String.join( ", ", left )
+                    + " for this sample, they are shared by all " + series.getSamples().size() + " samples of "
+                    + series.getGeoAccession() + "." );
+        }
         return mergedSupplementaryFiles;
     }
 }
