@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.lang.Nullable;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.Assert;
 import ubic.gemma.core.loader.expression.cellxgene.CellXGeneAnnDataSingleCellDataConfigurer;
@@ -334,6 +335,17 @@ public class SingleCellDataLoaderServiceImpl implements SingleCellDataLoaderServ
         return qt;
     }
 
+    /**
+     * Append a note to a description, after a space.
+     */
+    static String appendNote( @Nullable String description, String note ) {
+        String n = note.trim();
+        if ( description == null || description.trim().isEmpty() ) {
+            return n;
+        }
+        return description.trim() + " " + n;
+    }
+
     private void applyQuantitationTypeOverrides( QuantitationType qt, SingleCellDataLoaderConfig config ) {
         // apply any overrides
         if ( config.getQuantitationTypeNewName() != null ) {
@@ -343,6 +355,10 @@ public class SingleCellDataLoaderServiceImpl implements SingleCellDataLoaderServ
         if ( config.getQuantitationTypeNewType() != null ) {
             log.info( "Overriding the type to " + config.getQuantitationTypeNewType() + " (was " + qt.getType() + ")." );
             qt.setType( config.getQuantitationTypeNewType() );
+        }
+        if ( config.getQuantitationTypeNote() != null ) {
+            qt.setDescription( appendNote( qt.getDescription(), config.getQuantitationTypeNote() ) );
+            log.info( "Added a note to the description of " + qt + ": " + config.getQuantitationTypeNote() );
         }
         if ( config.getQuantitationTypeNewScaleType() != null ) {
             log.info( "Overriding the scale type to " + config.getQuantitationTypeNewScaleType() + " (was " + qt.getScale() + ")." );

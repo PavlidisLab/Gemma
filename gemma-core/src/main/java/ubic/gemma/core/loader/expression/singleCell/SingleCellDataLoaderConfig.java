@@ -34,6 +34,13 @@ public class SingleCellDataLoaderConfig extends SequencingDataLoaderConfig {
     private boolean ignoreSamplesLackingData;
 
     /**
+     * A note appended to the description of the loaded quantitation type, for what the data's state is (e.g. that the
+     * counts are ambient-corrected) when it is not apparent from the files.
+     */
+    @Nullable
+    private String quantitationTypeNote;
+
+    /**
      * A location where cell type can be found in a format covered by {@link GenericMetadataSingleCellDataLoader}.
      * <p>
      * If null, no cell type assignment will be imported. However, the loader might have other provisions for loading
