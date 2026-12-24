@@ -75,6 +75,36 @@ public class TenXFilterDetectionTest {
         return dir;
     }
 
+    /**
+     * Write a matrix whose {@code light} barcodes have {@code lightUmis} UMIs each, in one gene, and whose
+     * {@code heavy} barcodes have 1,000.
+     */
+    private Path writeShallowMatrix( String name, int heavy, int light, int lightUmis ) throws IOException {
+        Path dir = Files.createDirectory( tmp.resolve( name ) );
+        try ( Writer w = new OutputStreamWriter( new GZIPOutputStream( Files.newOutputStream( dir.resolve( "matrix.mtx.gz" ) ) ), StandardCharsets.UTF_8 ) ) {
+            w.write( "%%MatrixMarket matrix coordinate integer general\n" );
+            w.write( "1 " + ( heavy + light ) + " " + ( heavy + light ) + "\n" );
+            for ( int c = 1; c <= heavy + light; c++ ) {
+                w.write( "1 " + c + " " + ( c <= heavy ? 1000 : lightUmis ) + "\n" );
+            }
+        }
+        return dir;
+    }
+
+    @Test
+    public void minimumUmi_shallowButCellCalledMatrixIsNotUnfiltered() throws IOException {
+        // 70% of barcodes are under 500 UMIs, but none under 100: a cell-called low-depth sample
+        Path dir = writeShallowMatrix( "shallow", 30, 70, 150 );
+        assertThat( new Configurer().decide( dir, null ) ).isFalse();
+        assertThat( new Configurer().decide( dir, true ) ).isFalse();
+    }
+
+    @Test
+    public void minimumUmi_rawMatrixKeepsBarcodesWithAlmostNoUmis() throws IOException {
+        Path dir = writeShallowMatrix( "raw", 30, 70, 3 );
+        assertThat( new Configurer().decide( dir, null ) ).isTrue();
+    }
+
     @Test
     public void share_countsLightAndEmptyBarcodes() throws IOException {
         Path dir = writeMatrix( "a", 30, 50, 20 );

@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -205,6 +206,13 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
     static final double UNFILTERED_UMI_SHARE_CUTOFF = 0.2;
 
     /**
+     * A sample is only unfiltered if its lowest barcode has fewer UMIs than this. A raw matrix keeps barcodes with
+     * almost no UMIs; a cell-called one has a floor, even when its cells are shallow (filtered low-depth samples in
+     * Gemma have a minimum of 54 or more, raw ones 0 to 49 apart from two at 63 and 89).
+     */
+    static final double UNFILTERED_MINIMUM_UMI_CEILING = 50;
+
+    /**
      * Detect if a MEX dataset is unfiltered, from its matrix alone.
      */
     protected boolean detectUnfiltered( String sampleName, Path sampleDir ) {
@@ -230,9 +238,12 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
         }
         Path matrixFile = sampleDir.resolve( "matrix.mtx.gz" );
         Double share = null;
+        double minimumUmi = Double.NaN;
         if ( Files.exists( matrixFile ) ) {
             try {
-                share = fractionOfBarcodesBelowUmiFloor( matrixFile );
+                double[] totals = getColumnSums( matrixFile );
+                share = shareBelowUmiFloor( totals );
+                minimumUmi = totals.length == 0 ? 0 : Arrays.stream( totals ).min().getAsDouble();
             } catch ( IOException e ) {
                 if ( descriptionSaysUnfiltered == null ) {
                     throw new RuntimeException( "Failed to read " + matrixFile + ": " + ExceptionUtils.getRootCauseMessage( e ), e );
@@ -246,14 +257,14 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
             log.info( sampleName + ": 10x filter decision unfiltered=" + descriptionSaysUnfiltered + " signal=description umiShareBelow" + ( int ) EMPTY_DROPLET_UMI_FLOOR + "=unavailable" );
             return descriptionSaysUnfiltered;
         }
-        boolean unfiltered = share >= UNFILTERED_UMI_SHARE_CUTOFF;
+        boolean unfiltered = share >= UNFILTERED_UMI_SHARE_CUTOFF && minimumUmi < UNFILTERED_MINIMUM_UMI_CEILING;
         if ( descriptionSaysUnfiltered != null && descriptionSaysUnfiltered != unfiltered ) {
             log.warn( String.format( "%s: the description says %s but %.1f%% of barcodes have under %d UMIs; following the matrix.",
                     sampleName, descriptionSaysUnfiltered ? "unfiltered" : "filtered", share * 100, ( int ) EMPTY_DROPLET_UMI_FLOOR ) );
         }
-        log.info( String.format( "%s: 10x filter decision unfiltered=%s signal=umi-distribution description=%s umiShareBelow%d=%.4f cutoff=%.2f",
+        log.info( String.format( "%s: 10x filter decision unfiltered=%s signal=umi-distribution description=%s umiShareBelow%d=%.4f cutoff=%.2f minimumUmi=%.0f ceiling=%.0f",
                 sampleName, unfiltered, descriptionSaysUnfiltered == null ? "silent" : descriptionSaysUnfiltered ? "unfiltered" : "filtered",
-                ( int ) EMPTY_DROPLET_UMI_FLOOR, share, UNFILTERED_UMI_SHARE_CUTOFF ) );
+                ( int ) EMPTY_DROPLET_UMI_FLOOR, share, UNFILTERED_UMI_SHARE_CUTOFF, minimumUmi, UNFILTERED_MINIMUM_UMI_CEILING ) );
         return unfiltered;
     }
 
@@ -301,7 +312,10 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
      * barcodes with no entries.
      */
     static double fractionOfBarcodesBelowUmiFloor( Path matrixFile ) throws IOException {
-        double[] totals = getColumnSums( matrixFile );
+        return shareBelowUmiFloor( getColumnSums( matrixFile ) );
+    }
+
+    private static double shareBelowUmiFloor( double[] totals ) {
         if ( totals.length == 0 ) {
             return 0;
         }
