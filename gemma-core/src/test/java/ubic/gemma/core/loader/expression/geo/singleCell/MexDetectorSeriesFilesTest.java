@@ -59,4 +59,33 @@ public class MexDetectorSeriesFilesTest {
         GeoSample sample = sample( "GSM0" );
         assertThat( new MexDetector().mergeSupplementaryFiles( series, sample ) ).hasSize( 3 );
     }
+
+    @Test
+    public void aSampleWithA10xH5IsRecognisedWithoutLookingInTheSeriesArchive() {
+        // GSE224955: per-sample h5 files, and a series-level counts archive that must not be opened
+        GeoSeries series = series( 9, BASE + "GSE1_counts.zip" );
+        GeoSample sample = sample( "GSM1", "ftp://x/GSM1_LC1a_filtered_feature_bc_matrix.h5" );
+        assertThat( new MexDetector().hasSingleCellData( series, sample ) ).isTrue();
+    }
+
+    @Test
+    public void filteredH5IsPreferredToRaw() {
+        GeoSeries series = series( 2 );
+        GeoSample sample = sample( "GSM1", "ftp://x/GSM1_raw_feature_bc_matrix.h5", "ftp://x/GSM1_filtered_feature_bc_matrix.h5" );
+        assertThat( new MexDetector().hasSingleCellData( series, sample ) ).isTrue();
+    }
+
+    @Test
+    public void severalH5sThatCannotBeToldApartAreRefused() {
+        GeoSeries series = series( 2 );
+        GeoSample sample = sample( "GSM1", "ftp://x/GSM1_a_filtered_feature_bc_matrix.h5", "ftp://x/GSM1_b_filtered_feature_bc_matrix.h5" );
+        org.assertj.core.api.Assertions.assertThatThrownBy( () -> new MexDetector().hasSingleCellData( series, sample ) )
+                .isInstanceOf( UnsupportedOperationException.class ).hasMessageContaining( "GSM1" );
+    }
+
+    @Test
+    public void aSeriesLevelH5IsNotTakenForSingleCellDataOfTheSeries() {
+        GeoSeries series = series( 2, BASE + "GSE1_filtered_feature_bc_matrix.h5" );
+        assertThat( new MexDetector().hasSingleCellData( series ) ).isFalse();
+    }
 }

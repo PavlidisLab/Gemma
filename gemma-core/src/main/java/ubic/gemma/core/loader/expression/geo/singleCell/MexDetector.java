@@ -16,6 +16,7 @@ import ubic.gemma.core.loader.expression.singleCell.MexSingleCellDataLoader;
 import ubic.gemma.core.loader.expression.singleCell.SingleCellDataLoader;
 import ubic.gemma.core.loader.expression.singleCell.SingleCellDataLoaderConfig;
 import ubic.gemma.core.loader.expression.singleCell.TenXCellRangerUtils;
+import ubic.gemma.core.loader.expression.singleCell.TenXH5ToMex;
 import ubic.gemma.core.loader.expression.singleCell.transform.SingleCellDataTransformationFactory;
 import ubic.gemma.core.util.ProgressInputStream;
 
@@ -168,6 +169,15 @@ public class MexDetector extends AbstractSingleCellDetector implements ArchiveBa
             log.warn( String.format( "%s: Found incomplete MEX files in supplementary materials:%n\t%s",
                     geoAccession,
                     Stream.of( barcodes, features, matrix ).filter( Objects::nonNull ).collect( Collectors.joining( "\n\t" ) ) ) );
+        }
+
+        // detect a 10x HDF5 matrix (1 file per GEO sample), converted to MEX when downloaded
+        // (not looked for at the series level, where MEX data cannot be downloaded: allowArchiveLookup is only true
+        // for samples)
+        String tenXH5 = allowArchiveLookup ? selectTenXH5( geoAccession, supplementaryFiles ) : null;
+        if ( tenXH5 != null ) {
+            log.info( geoAccession + ": Found a 10x HDF5 matrix in supplementary materials: " + tenXH5 );
+            return true;
         }
 
         // detect MEX (1 archive per GEO sample)
@@ -411,6 +421,12 @@ public class MexDetector extends AbstractSingleCellDetector implements ArchiveBa
                 }
             }
             return sampleDirectory;
+        }
+
+        // a 10x HDF5 matrix (1 file per GEO sample): download it and write it as MEX
+        String tenXH5 = selectTenXH5( geoAccession, supplementaryFiles );
+        if ( tenXH5 != null ) {
+            return downloadTenXH5( geoAccession, tenXH5, sampleDirectory );
         }
 
         // detect MEX (1 archive per GEO sample)
@@ -720,6 +736,73 @@ public class MexDetector extends AbstractSingleCellDetector implements ArchiveBa
             return Files.newOutputStream( dest );
         } else {
             return new GZIPOutputStream( Files.newOutputStream( dest ) );
+        }
+    }
+
+    /**
+     * Pick the 10x HDF5 matrix of a sample, if it has one. When there is both a filtered and a raw one, the filtered one
+     * is used.
+     *
+     * @throws UnsupportedOperationException if the sample has several 10x HDF5 matrices and the choice is ambiguous
+     */
+    @Nullable
+    private String selectTenXH5( String geoAccession, Collection<String> supplementaryFiles ) {
+        List<String> h5 = supplementaryFiles.stream().filter( TenXH5ToMex::isTenXH5 ).sorted().collect( Collectors.toList() );
+        if ( h5.size() <= 1 ) {
+            return h5.isEmpty() ? null : h5.get( 0 );
+        }
+        List<String> filtered = h5.stream().filter( f -> f.toLowerCase().contains( "filtered_feature_bc_matrix" ) ).collect( Collectors.toList() );
+        if ( filtered.size() == 1 ) {
+            log.info( geoAccession + ": Several 10x HDF5 matrices found (" + String.join( ", ", h5 ) + "), using the filtered one." );
+            return filtered.get( 0 );
+        }
+        throw new UnsupportedOperationException( geoAccession + ": There are several 10x HDF5 matrices and none can be picked: " + String.join( ", ", h5 ) );
+    }
+
+    /**
+     * Download a 10x HDF5 matrix and write it as the three MEX files of the sample directory.
+     * <p>
+     * The source URL is recorded next to the files so that a later download of the same file is skipped, and a
+     * different one (or files left by an earlier download of something else) is replaced.
+     */
+    private Path downloadTenXH5( String geoAccession, String file, Path sampleDirectory ) throws IOException {
+        Path marker = sampleDirectory.resolve( "source-10x-h5.txt" );
+        if ( Files.exists( marker ) && file.equals( Files.readString( marker ).trim() )
+                && Files.exists( sampleDirectory.resolve( "barcodes.tsv.gz" ) )
+                && Files.exists( sampleDirectory.resolve( "features.tsv.gz" ) )
+                && Files.exists( sampleDirectory.resolve( "matrix.mtx.gz" ) ) ) {
+            log.info( String.format( "%s: Skipping download of %s because it was already converted to MEX in %s.", geoAccession, file, sampleDirectory ) );
+            return sampleDirectory;
+        }
+        log.info( String.format( "%s: Downloading the 10x HDF5 matrix %s and converting it to MEX...", geoAccession, file ) );
+        if ( Files.exists( sampleDirectory ) ) {
+            // whatever is there was not made from this file
+            PathUtils.deleteDirectory( sampleDirectory );
+        }
+        Files.createDirectories( sampleDirectory );
+        Path h5 = sampleDirectory.resolve( "matrix.h5" );
+        try {
+            long expectedContentLength = file.endsWith( ".gz" ) ? -1 : getSizeInBytes( file );
+            retry( ( ctx ) -> {
+                StopWatch timer = StopWatch.createStarted();
+                try ( InputStream is = openSupplementaryFileAsStream( file, ctx.getAttempt(), true );
+                        OutputStream os = Files.newOutputStream( h5 ) ) {
+                    long downloadedBytes = IOUtils.copyLarge( is, os );
+                    log.info( String.format( "%s: Done downloading %s (%s in %s).", geoAccession, file, byteCountToDisplaySize( downloadedBytes ), timer ) );
+                    if ( expectedContentLength != -1 && downloadedBytes != expectedContentLength ) {
+                        throw new IOException( String.format( "Unexpected size for %s: %d B were expected but %d were copied.", h5, expectedContentLength, downloadedBytes ) );
+                    }
+                    return null;
+                }
+            }, "downloading " + file + " to " + h5 + " for " + geoAccession );
+            TenXH5ToMex.convert( h5, sampleDirectory );
+            Files.delete( h5 );
+            Files.writeString( marker, file + "\n" );
+            return sampleDirectory;
+        } catch ( Exception e ) {
+            log.warn( String.format( "%s: An error occurred, removing %s...", geoAccession, sampleDirectory ), e );
+            PathUtils.deleteDirectory( sampleDirectory );
+            throw e;
         }
     }
 
