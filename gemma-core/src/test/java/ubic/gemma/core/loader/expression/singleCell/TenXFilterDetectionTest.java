@@ -135,4 +135,37 @@ public class TenXFilterDetectionTest {
         assertThat( TenXCellRangerUtils.detect10xUnfilteredFromDescription( "aligned with STAR" ) ).isNull();
         assertThat( TenXCellRangerUtils.detect10xUnfilteredFromDescription( null ) ).isNull();
     }
+
+    private void writeBarcodes( Path dir, String... barcodes ) throws IOException {
+        try ( Writer w = new OutputStreamWriter( new GZIPOutputStream( Files.newOutputStream( dir.resolve( "barcodes.tsv.gz" ) ) ), StandardCharsets.UTF_8 ) ) {
+            for ( String b : barcodes ) {
+                w.write( b + "\n" );
+            }
+        }
+    }
+
+    @Test
+    public void barcodes_dropSeqTwelveMersAreNeverAutomaticallyFiltered() throws IOException {
+        // an unfiltered-looking matrix, but the barcodes are Drop-seq's
+        Path dir = writeMatrix( "dropseq", 30, 70, 0 );
+        writeBarcodes( dir, "GCAACGAAAGTC", "TTAGGACCATGA" );
+        assertThat( new Configurer().decide( dir, null ) ).isFalse();
+        assertThat( new Configurer().decide( dir, true ) ).isFalse();
+    }
+
+    @Test
+    public void barcodes_tenXBarcodesStillGoThroughTheUmiDecision() throws IOException {
+        Path dir = writeMatrix( "tenx", 30, 70, 0 );
+        writeBarcodes( dir, "AAACCCAAGAAACACT-1", "AAACCCAAGAAACCAT-1" );
+        assertThat( new Configurer().decide( dir, null ) ).isTrue();
+        Path bare = writeMatrix( "tenxBare", 30, 70, 0 );
+        writeBarcodes( bare, "AAACCCAAGAAACACT" );
+        assertThat( new Configurer().decide( bare, null ) ).isTrue();
+        Path prefixed = writeMatrix( "tenxPrefixed", 30, 70, 0 );
+        writeBarcodes( prefixed, "Sample1_AAACCCAAGAAACACT-1" );
+        assertThat( new Configurer().decide( prefixed, null ) ).isTrue();
+        Path v1 = writeMatrix( "tenxV1", 30, 70, 0 );
+        writeBarcodes( v1, "AAACATACAACCAC-1" );
+        assertThat( new Configurer().decide( v1, null ) ).isTrue();
+    }
 }

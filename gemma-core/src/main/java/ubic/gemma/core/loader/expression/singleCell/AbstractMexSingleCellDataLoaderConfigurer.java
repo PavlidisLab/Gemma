@@ -223,6 +223,11 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
      *                                  when it says neither or there is no description
      */
     protected final boolean decideUnfiltered( String sampleName, Path sampleDir, @Nullable Boolean descriptionSaysUnfiltered ) {
+        if ( !hasTenXBarcodes( sampleDir ) ) {
+            log.info( sampleName + ": 10x filter decision unfiltered=false signal=barcode-format, the barcodes do not look like 10x"
+                    + " (14 to 16 bases, optional -N suffix); not applying the 10x filter automatically. -mex10xFilter still forces it." );
+            return false;
+        }
         Path matrixFile = sampleDir.resolve( "matrix.mtx.gz" );
         Double share = null;
         if ( Files.exists( matrixFile ) ) {
@@ -250,6 +255,45 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
                 sampleName, unfiltered, descriptionSaysUnfiltered == null ? "silent" : descriptionSaysUnfiltered ? "unfiltered" : "filtered",
                 ( int ) EMPTY_DROPLET_UMI_FLOOR, share, UNFILTERED_UMI_SHARE_CUTOFF ) );
         return unfiltered;
+    }
+
+    /**
+     * A barcode as 10x writes it: 14 (v1) or 16 bases with an optional gem-group suffix, possibly after a sample
+     * prefix separated by a non-base character.
+     */
+    private static final java.util.regex.Pattern TENX_BARCODE = java.util.regex.Pattern.compile( "(?:^|[^ACGTN])[ACGTN]{14,16}(?:-\\d+)?$" );
+
+    /**
+     * Whether the first barcodes of a sample look like 10x barcodes. When there is no barcodes file to read, this is
+     * true: the sample is then judged as it was before this check.
+     */
+    static boolean hasTenXBarcodes( Path sampleDir ) {
+        Path file = sampleDir.resolve( "barcodes.tsv.gz" );
+        if ( !Files.exists( file ) ) {
+            file = sampleDir.resolve( "barcodes.tsv" );
+        }
+        if ( !Files.exists( file ) ) {
+            return true;
+        }
+        try ( java.io.BufferedReader reader = new java.io.BufferedReader( new java.io.InputStreamReader(
+                file.toString().endsWith( ".gz" ) ? new java.util.zip.GZIPInputStream( Files.newInputStream( file ) ) : Files.newInputStream( file ),
+                java.nio.charset.StandardCharsets.UTF_8 ) ) ) {
+            int seen = 0;
+            String line;
+            while ( seen < 1000 && ( line = reader.readLine() ) != null ) {
+                String barcode = line.split( "\\t", 2 )[0].trim().toUpperCase();
+                if ( barcode.isEmpty() ) {
+                    continue;
+                }
+                if ( !TENX_BARCODE.matcher( barcode ).find() ) {
+                    return false;
+                }
+                seen++;
+            }
+            return true;
+        } catch ( IOException e ) {
+            return true;
+        }
     }
 
     /**
