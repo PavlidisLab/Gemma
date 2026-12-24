@@ -100,6 +100,34 @@ public class TenXFilterDetectionTest {
     }
 
     @Test
+    public void featureTypes_antibodyCountsDoNotHideAnUnfilteredSample() throws IOException {
+        Path dir = Files.createDirectory( tmp.resolve( "adt" ) );
+        try ( Writer w = new OutputStreamWriter( new GZIPOutputStream( Files.newOutputStream( dir.resolve( "matrix.mtx.gz" ) ) ), StandardCharsets.UTF_8 ) ) {
+            w.write( "%%MatrixMarket matrix coordinate integer general\n" );
+            w.write( "2 100 200\n" );
+            for ( int c = 1; c <= 100; c++ ) {
+                w.write( "1 " + c + " " + ( c <= 30 ? 1000 : 3 ) + "\n" );
+                w.write( "2 " + c + " 500\n" );
+            }
+        }
+        // without feature types the antibody row gives every barcode 500+ UMIs
+        assertThat( new Configurer().decide( dir, null ) ).isFalse();
+        try ( Writer w = new OutputStreamWriter( new GZIPOutputStream( Files.newOutputStream( dir.resolve( "features.tsv.gz" ) ) ), StandardCharsets.UTF_8 ) ) {
+            w.write( "ENSG1\tGENE1\tGene Expression\nAB1\tCD3\tAntibody Capture\n" );
+        }
+        assertThat( new Configurer().decide( dir, null ) ).isTrue();
+    }
+
+    @Test
+    public void featureTypes_versionTwoFeaturesWithoutTypeCountEveryRow() throws IOException {
+        Path dir = writeShallowMatrix( "v2", 30, 70, 3 );
+        try ( Writer w = new OutputStreamWriter( new GZIPOutputStream( Files.newOutputStream( dir.resolve( "features.tsv.gz" ) ) ), StandardCharsets.UTF_8 ) ) {
+            w.write( "ENSG1\tGENE1\n" );
+        }
+        assertThat( new Configurer().decide( dir, null ) ).isTrue();
+    }
+
+    @Test
     public void minimumUmi_rawMatrixKeepsBarcodesWithAlmostNoUmis() throws IOException {
         Path dir = writeShallowMatrix( "raw", 30, 70, 3 );
         assertThat( new Configurer().decide( dir, null ) ).isTrue();

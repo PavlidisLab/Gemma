@@ -241,7 +241,7 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
         double minimumUmi = Double.NaN;
         if ( Files.exists( matrixFile ) ) {
             try {
-                double[] totals = getColumnSums( matrixFile );
+                double[] totals = getColumnSums( matrixFile, geneExpressionRows( sampleDir ) );
                 share = shareBelowUmiFloor( totals );
                 minimumUmi = totals.length == 0 ? 0 : Arrays.stream( totals ).min().getAsDouble();
             } catch ( IOException e ) {
@@ -308,11 +308,43 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
     }
 
     /**
+     * Rows of the matrix that count towards a barcode's UMI total: those whose features file names the type
+     * "Gene Expression", or all rows when there is no type column (version 2 files) or the file cannot be read.
+     * Guide, antibody, TCR and other feature-barcode rows are left out.
+     */
+    static java.util.function.IntPredicate geneExpressionRows( Path sampleDir ) {
+        Path file = sampleDir.resolve( "features.tsv.gz" );
+        if ( !Files.exists( file ) ) {
+            file = sampleDir.resolve( "features.tsv" );
+        }
+        if ( !Files.exists( file ) ) {
+            return row -> true;
+        }
+        java.util.BitSet excluded = new java.util.BitSet();
+        try ( java.io.BufferedReader reader = new java.io.BufferedReader( new java.io.InputStreamReader(
+                file.toString().endsWith( ".gz" ) ? new java.util.zip.GZIPInputStream( Files.newInputStream( file ) ) : Files.newInputStream( file ),
+                java.nio.charset.StandardCharsets.UTF_8 ) ) ) {
+            String line;
+            int row = 0;
+            while ( ( line = reader.readLine() ) != null ) {
+                String[] f = line.split( "\\t" );
+                if ( f.length >= 3 && !f[2].trim().isEmpty() && !f[2].trim().equalsIgnoreCase( "Gene Expression" ) ) {
+                    excluded.set( row );
+                }
+                row++;
+            }
+        } catch ( IOException e ) {
+            return row -> true;
+        }
+        return row -> !excluded.get( row );
+    }
+
+    /**
      * Share of the matrix's barcodes (columns) whose UMI total is under {@link #EMPTY_DROPLET_UMI_FLOOR}, counting
      * barcodes with no entries.
      */
     static double fractionOfBarcodesBelowUmiFloor( Path matrixFile ) throws IOException {
-        return shareBelowUmiFloor( getColumnSums( matrixFile ) );
+        return shareBelowUmiFloor( getColumnSums( matrixFile, geneExpressionRows( matrixFile.getParent() ) ) );
     }
 
     private static double shareBelowUmiFloor( double[] totals ) {

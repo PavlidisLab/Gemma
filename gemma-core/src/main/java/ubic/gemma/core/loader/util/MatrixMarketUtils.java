@@ -101,6 +101,15 @@ public class MatrixMarketUtils {
      * @return one total per column, zero for columns with no entries
      */
     public static double[] getColumnSums( Path path ) throws IOException {
+        return getColumnSums( path, row -> true );
+    }
+
+    /**
+     * Same as {@link #getColumnSums(Path)}, counting only the entries of rows accepted by the predicate.
+     *
+     * @param rowKept receives the 0-based row index
+     */
+    public static double[] getColumnSums( Path path, java.util.function.IntPredicate rowKept ) throws IOException {
         try ( MatrixVectorReader reader = readMatrixMarketFromPath( path ) ) {
             MatrixInfo matrixInfo = reader.readMatrixInfo();
             MatrixSize size = reader.readMatrixSize( matrixInfo );
@@ -111,7 +120,9 @@ public class MatrixMarketUtils {
             double[] sums = new double[size.numColumns()];
             for ( int k = 0; k < columns.length; k++ ) {
                 // mtx is 1-based
-                sums[columns[k] - 1] += data[k];
+                if ( rowKept.test( rows[k] - 1 ) ) {
+                    sums[columns[k] - 1] += data[k];
+                }
             }
             return sums;
         }
