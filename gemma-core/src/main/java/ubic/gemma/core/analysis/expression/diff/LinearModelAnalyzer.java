@@ -416,6 +416,7 @@ public class LinearModelAnalyzer implements DiffExAnalyzer {
          */
         Collection<DifferentialExpressionAnalysis> results = new HashSet<>();
         Collection<AnalysisException> subsetExceptions = new HashSet<>();
+        List<String> failureReasons = new ArrayList<>();
         int skippedSubsets = 0;
         for ( Map.Entry<FactorValue, ExpressionExperimentSubSet> sEntry : subsets.entrySet() ) {
             FactorValue subsetFactorValue = sEntry.getKey();
@@ -485,7 +486,10 @@ public class LinearModelAnalyzer implements DiffExAnalyzer {
                         subsetFactors, subsetBaselines, subsetFactorValue, subsetConfig ) );
             } catch ( AnalysisException e ) {
                 if ( config.isIgnoreFailingSubsets() ) {
-                    log.warn( "Failed to analyze subset " + subsetFactorValue + ".", e );
+                    String reason = describeFailure( e );
+                    log.warn( "Failed to analyze subset " + subsetFactorValue + ": " + reason );
+                    log.debug( "Failure of subset " + subsetFactorValue + ".", e );
+                    failureReasons.add( FactorValueUtils.getSummaryString( subsetFactorValue ) + ": " + reason );
                     subsetExceptions.add( e );
                 } else {
                     throw e;
@@ -507,7 +511,13 @@ public class LinearModelAnalyzer implements DiffExAnalyzer {
             // no exceptions collected; the subset level now agrees with it.
             throw new AllSubSetAnalysesFailedException( String.format(
                     "No differential expression analysis was produced for any subset of %s: %d failed, %d skipped.",
-                    config.getSubsetFactor(), subsetExceptions.size(), skippedSubsets ), subsetExceptions, config );
+                    config.getSubsetFactor(), subsetExceptions.size(), skippedSubsets )
+                    + formatFailures( failureReasons ), subsetExceptions, config );
+        }
+
+        if ( !failureReasons.isEmpty() ) {
+            log.warn( String.format( "%d subsets of %s could not be analyzed:", failureReasons.size(),
+                    config.getSubsetFactor() ) + formatFailures( failureReasons ) );
         }
 
         return results;
@@ -866,6 +876,10 @@ public class LinearModelAnalyzer implements DiffExAnalyzer {
             throw new FilteringRelatedAnalysisException( config, filterResult, e );
         }
 
+        if ( interceptFactor == null ) {
+            checkAFactorStillVaries( samplesUsed, filterResult.getFinalSamples(), factors, config );
+        }
+
         DoubleMatrix<CompositeSequence, BioMaterial> bareFilteredDataMatrix = expressionData.getMatrix();
 
         DoubleMatrix1D librarySizes = getLibrarySizes( config, expressionData );
@@ -912,7 +926,15 @@ public class LinearModelAnalyzer implements DiffExAnalyzer {
         /*
          * Run the analysis
          */
-        final Map<String, LinearModelSummary> rawResults = runAnalysisInBackground( finalDataMatrix, properDesignMatrix, librarySizes, config, blockIds );
+        final Map<String, LinearModelSummary> rawResults;
+        try {
+            rawResults = runAnalysisInBackground( finalDataMatrix, properDesignMatrix, librarySizes, config, blockIds );
+        } catch ( AnalysisException e ) {
+            e.setDataSummary( String.format( "samples with data %d of %d, design elements %d of %d after filtering",
+                    filterResult.getFinalSamples().size(), filterResult.getStartingSamples().size(),
+                    filterResult.getFinalDesignElements(), filterResult.getStartingDesignElements() ) );
+            throw e;
+        }
 
         assert rawResults.size() == bareFilteredDataMatrix.rows() : "expected " + bareFilteredDataMatrix.rows() + " results, got " + rawResults.size();
 
@@ -1544,6 +1566,50 @@ public class LinearModelAnalyzer implements DiffExAnalyzer {
     /**
      * Breakdown a data matrix into multiple matrices for each subset.
      */
+    private static String formatFailures( List<String> failureReasons ) {
+        return failureReasons.stream().sorted().map( r -> "\n\t" + r ).collect( Collectors.joining() );
+    }
+
+    /**
+     * Say in one line why an analysis failed.
+     */
+    private static String describeFailure( AnalysisException e ) {
+        Throwable cause = e.getCause();
+        String reason = cause != null ? cause.getClass().getSimpleName() + ": " + cause.getMessage() : e.getMessage();
+        return e.getDataSummary() != null ? reason + " (" + e.getDataSummary() + ")" : reason;
+    }
+
+    /**
+     * Filtering blanks samples out without removing them, so a factor that varied over the samples of the design may
+     * have a single level among those still carrying data. If that is true of every factor, there is nothing to
+     * test, and the fit would only fail later for no apparent reason.
+     */
+    private void checkAFactorStillVaries( List<BioMaterial> samplesUsed, Collection<BioMaterial> samplesWithData,
+            List<ExperimentalFactor> factors, DifferentialExpressionAnalysisConfig config ) throws NoFactorLeftForAnalysisException {
+        List<String> constant = new ArrayList<>();
+        for ( ExperimentalFactor factor : factors ) {
+            if ( factor.getType().equals( FactorType.CONTINUOUS ) ) {
+                return;
+            }
+            Collection<FactorValue> levels = new HashSet<>();
+            DiffExAnalyzerUtils.populateFactorValues( new ArrayList<>( samplesWithData ), factor, levels );
+            if ( levels.size() > 1 ) {
+                return;
+            }
+            constant.add( factor.getName() + " (only " + levels.stream()
+                    .map( FactorValueUtils::getSummaryString )
+                    .collect( Collectors.joining() ) + ")" );
+        }
+        String removed = samplesUsed.stream()
+                .filter( bm -> !samplesWithData.contains( bm ) )
+                .map( BioMaterial::getName )
+                .sorted()
+                .collect( Collectors.joining( ", " ) );
+        throw new NoFactorLeftForAnalysisException( String.format(
+                "No factor left to test: after filtering, %d of %d samples have data and every factor has a single level: %s. Filtered out: %s.",
+                samplesWithData.size(), samplesUsed.size(), String.join( "; ", constant ), removed ), config );
+    }
+
     private Map<FactorValue, ExpressionDataDoubleMatrix> makeSubSetMatrices( ExpressionDataDoubleMatrix dmatrix, List<BioMaterial> samplesUsed, List<ExperimentalFactor> factors, ExperimentalFactor subsetFactor ) {
         if ( subsetFactor.getType().equals( FactorType.CONTINUOUS ) ) {
             throw new IllegalArgumentException( "You cannot subset on a continuous factor (has a Measurement)" );

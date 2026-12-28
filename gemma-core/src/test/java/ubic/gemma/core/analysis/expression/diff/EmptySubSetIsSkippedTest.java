@@ -28,6 +28,7 @@ import ubic.gemma.persistence.util.EntityUrlBuilder;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -213,5 +214,28 @@ public class EmptySubSetIsSkippedTest extends BaseTest5 {
         assertThat( analyses ).extracting( DifferentialExpressionAnalysis::getSubsetFactorValue )
                 .containsExactlyInAnyOrder( ct1, ct2 );
         assertThat( analyses ).allSatisfy( a -> assertThat( factorNames( a ) ).containsExactly( "treatment" ) );
+    }
+
+    /**
+     * Filtering blanks samples out. An arm left with a single level of every factor says so, instead of failing later
+     * in the mean-variance fit, and the failure is named in the summary.
+     */
+    @Test
+    public void testAnArmWithOneLevelLeftAfterFilteringSaysWhy() {
+        buildFixture();
+        ExpressionDataDoubleMatrix dmatrix = RandomExpressionDataMatrixUtils.randomLog2Matrix( ee, dimension );
+        // columns 3-5 and 9-11 are the control samples of ct1 and ct2
+        for ( int i = 0; i < dmatrix.rows(); i++ ) {
+            for ( int j : new int[] { 3, 4, 5, 9, 10, 11 } ) {
+                dmatrix.getMatrix().set( i, j, Double.NaN );
+            }
+        }
+
+        assertThatThrownBy( () -> analyzer.run( ee, dmatrix, config( true ) ) )
+                .isInstanceOf( AllSubSetAnalysesFailedException.class )
+                .hasMessageContaining( "2 failed" )
+                .hasMessageContaining( "ct1: No factor left to test: after filtering, 3 of 6 samples have data" )
+                .hasMessageContaining( "treatment (only case)" )
+                .hasMessageContaining( "Filtered out: bm3, bm4, bm5." );
     }
 }
