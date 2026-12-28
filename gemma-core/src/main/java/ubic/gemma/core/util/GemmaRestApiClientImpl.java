@@ -1,11 +1,13 @@
 package ubic.gemma.core.util;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.util.StdDateFormat;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -120,9 +122,14 @@ public class GemmaRestApiClientImpl implements GemmaRestApiClient {
                     if ( status == HttpURLConnection.HTTP_NO_CONTENT ) {
                         return new EmptyResponseImpl();
                     }
-                    return readJsonResponseFromStream( httpConnection.getInputStream(), connection.getContentEncoding(), DataResponseImpl.class );
+                    try {
+                        return readJsonResponseFromStream( httpConnection.getInputStream(), connection.getContentEncoding(), DataResponseImpl.class );
+                    } catch ( JsonProcessingException e ) {
+                        throw new IOException( String.format( "Non-JSON reply with status code %d and content type %s from %s %s.",
+                                status, connection.getContentType(), method, url ), e );
+                    }
                 } else if ( status >= 400 && status < 600 ) {
-                    return readJsonResponseFromStream( httpConnection.getErrorStream(), connection.getContentEncoding(), ErrorResponseImpl.class );
+                    return readErrorResponse( httpConnection, method, url, status );
                 } else {
                     throw new IOException( "Unexpected status code for HTTP response: " + status + " " + httpConnection.getResponseMessage() );
                 }
@@ -134,6 +141,36 @@ public class GemmaRestApiClientImpl implements GemmaRestApiClient {
                 ( ( HttpURLConnection ) connection ).disconnect();
             }
         }
+    }
+
+    /**
+     * Read an error reply, which is not necessarily one of ours: a proxy in front of Gemma REST answers with HTML. The
+     * status code and URL are kept in that case, they are all there is to tell what happened.
+     */
+    private ErrorResponseImpl readErrorResponse( HttpURLConnection connection, String method, URL url, int status ) throws IOException {
+        String body = "";
+        try ( InputStream stream = connection.getErrorStream() ) {
+            if ( stream != null ) {
+                InputStream decoded = "gzip".equalsIgnoreCase( connection.getContentEncoding() ) ? new GZIPInputStream( stream ) : stream;
+                body = IOUtils.toString( decoded, StandardCharsets.UTF_8 );
+            }
+        }
+        try {
+            ErrorResponseImpl response = objectMapper.readValue( body, ErrorResponseImpl.class );
+            if ( response != null && response.getError() != null ) {
+                return response;
+            }
+        } catch ( JsonProcessingException e ) {
+            log.debug( "Error reply from {} is not JSON.", url, e );
+        }
+        ErrorResponseImpl.ErrorImpl error = new ErrorResponseImpl.ErrorImpl();
+        error.setCode( status );
+        error.setMessage( String.format( "Non-JSON reply with content type %s from %s %s: %s",
+                connection.getContentType(), method, url,
+                StringUtils.abbreviate( StringUtils.normalizeSpace( body ), 500 ) ) );
+        ErrorResponseImpl response = new ErrorResponseImpl();
+        response.setError( error );
+        return response;
     }
 
     private String encodeQueryParams( MultiValueMap<String, Object> params ) {

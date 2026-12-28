@@ -49,6 +49,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -1168,6 +1169,10 @@ public class HomeStatsServiceImpl implements HomeStatsService, InitializingBean 
             // a half-written JSON for the next REST request to choke on.
             Path tmp = Files.createTempFile( target.getParent(), "home_stats-", ".json.tmp" );
             json.writerWithDefaultPrettyPrinter().writeValue( tmp.toFile(), stats );
+            // temporary files are created owner-only, but gemma-cli runs as another user and reads the snapshot
+            if ( tmp.getFileSystem().supportedFileAttributeViews().contains( "posix" ) ) {
+                Files.setPosixFilePermissions( tmp, PosixFilePermissions.fromString( "rw-r--r--" ) );
+            }
             Files.move( tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE );
             log.info( "HomeStats: persisted snapshot to " + target );
         } catch ( IOException e ) {
