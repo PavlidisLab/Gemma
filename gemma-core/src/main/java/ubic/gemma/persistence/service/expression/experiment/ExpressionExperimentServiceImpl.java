@@ -2360,6 +2360,10 @@ public class ExpressionExperimentServiceImpl
     @Transactional(readOnly = true)
     public Collection<BioAssayDimension> getBioAssayDimensionsWithAssays( ExpressionExperiment ee, QuantitationType qt ) {
         Collection<BioAssayDimension> bad = expressionExperimentDao.getBioAssayDimensions( ee, qt );
+        if ( bad == null ) {
+            // a quantitation type without bulk vectors, e.g. a single-cell one
+            return Collections.emptyList();
+        }
         bad.forEach( Thaws::thawBioAssayDimension );
         return bad;
     }

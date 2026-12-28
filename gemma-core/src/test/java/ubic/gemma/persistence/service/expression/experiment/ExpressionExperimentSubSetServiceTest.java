@@ -23,6 +23,7 @@ import ubic.gemma.model.expression.experiment.ExpressionExperimentSubSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * @author paul
@@ -57,4 +58,20 @@ public class ExpressionExperimentSubSetServiceTest extends BaseSpringContextTest
 
     }
 
+    /**
+     * deleteSubSets removes a subset it loaded outside any session.
+     */
+    @Test
+    public final void testRemoveDetached() {
+        ExpressionExperiment ee = super.testHelper.getTestPersistentBasicExpressionExperiment();
+        ExpressionExperimentSubSet subset = ExpressionExperimentSubSet.Factory.newInstance( "bar", ee );
+        subset.getBioAssays().addAll( ee.getBioAssays() );
+        Long id = expressionExperimentSubSetService.create( subset ).getId();
+
+        ExpressionExperimentSubSet detached = expressionExperimentSubSetService.loadWithBioAssays( id );
+        assertNotNull( detached );
+        expressionExperimentSubSetService.remove( detached );
+
+        assertNull( expressionExperimentSubSetService.load( id ) );
+    }
 }
