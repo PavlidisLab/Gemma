@@ -961,7 +961,7 @@ public class ExpressionExperimentServiceImpl
             // non-idempotent on the strength of it (2026-09-04); the write was real and the note
             // denied it. factorsToUpdate / factorValuesToUpdate were already on the summary and
             // simply were not being said.
-            messageSpel = "'Design replaced via REST: factors +' + #result.preflightAtApply.summary.factorsToCreate + ' / -' + #result.preflightAtApply.summary.factorsToDelete + ' / ~' + #result.preflightAtApply.summary.factorsToUpdate + ', factor values +' + #result.preflightAtApply.summary.factorValuesToCreate + ' / -' + #result.preflightAtApply.summary.factorValuesToDelete + ' / ~' + #result.preflightAtApply.summary.factorValuesToUpdate + ', biomaterial assignments changed: ' + #result.preflightAtApply.summary.biomaterialsWithChangedAssignments + ', analyses removed: ' + #result.preflightAtApply.summary.differentialExpressionAnalysesToDelete + '.'")
+            messageSpel = "'Design replaced via REST: factors +' + #result.preflightAtApply.summary.factorsToCreate + ' / -' + #result.preflightAtApply.summary.factorsToDelete + ' / ~' + #result.preflightAtApply.summary.factorsToUpdate + ', factor values +' + #result.preflightAtApply.summary.factorValuesToCreate + ' / -' + #result.preflightAtApply.summary.factorValuesToDelete + ' / ~' + #result.preflightAtApply.summary.factorValuesToUpdate + ', biomaterial assignments changed: ' + #result.preflightAtApply.summary.biomaterialsWithChangedAssignments + ', analyses removed: ' + #result.preflightAtApply.summary.differentialExpressionAnalysesToDelete + '.' + #result.measurementNote")
     public DesignApplyOutcome applyDesignChange( ExpressionExperiment ee, ExperimentalDesignValueObject proposed ) {
         Assert.notNull( proposed, "A proposed design must be supplied." );
         ee = expressionExperimentDao.reload( ee );
@@ -1022,6 +1022,9 @@ public class ExpressionExperimentServiceImpl
                 currentBmsById.put( bm.getId(), bm );
             }
         }
+
+        // the old values are gone once the apply has run
+        String measurementNote = describeMeasurementChanges( proposed, currentFvsById );
 
         Set<Long> proposedFactorIds = new HashSet<>();
         Set<Long> proposedFvIds = new HashSet<>();
@@ -1215,7 +1218,9 @@ public class ExpressionExperimentServiceImpl
         // ---- step 8: audit event ----
         // Emitted declaratively via @AuditedConditional on the public method (DesignChangeEvent). The aspect
         // fires only when #result.applied is true, which suppresses the no-op early-return branch above.
-        return new DesignApplyOutcome( true, getExperimentalDesignValueObject( ee ), report );
+        DesignApplyOutcome outcome = new DesignApplyOutcome( true, getExperimentalDesignValueObject( ee ), report );
+        outcome.setMeasurementNote( measurementNote );
+        return outcome;
     }
 
     /**
@@ -1524,6 +1529,55 @@ public class ExpressionExperimentServiceImpl
             }
         }
         return false;
+    }
+
+    /**
+     * Old and new values of the measurements on existing factor values that {@link #applyMeasurementFields} is
+     * about to change, or an empty string if it changes none.
+     */
+    private static String describeMeasurementChanges( ExperimentalDesignValueObject proposed,
+            Map<Long, FactorValue> currentFvsById ) {
+        if ( proposed.getExperimentalFactors() == null ) {
+            return "";
+        }
+        List<String> changes = new ArrayList<>();
+        for ( ExperimentalDesignValueObject.ExperimentalFactorEntry pf : proposed.getExperimentalFactors() ) {
+            if ( pf.getValues() == null ) continue;
+            for ( FactorValueBasicValueObject pv : pf.getValues() ) {
+                MeasurementValueObject pm = pv.getMeasurementObject();
+                FactorValue cur = pv.getId() != null ? currentFvsById.get( pv.getId() ) : null;
+                if ( pm == null || cur == null ) continue;
+                Measurement m = cur.getMeasurement();
+                List<String> fields = new ArrayList<>();
+                String oldValue = m != null ? m.getValue() : null;
+                String newValue = StringUtils.stripToNull( pm.getValue() );
+                if ( !Objects.equals( oldValue, newValue ) ) {
+                    fields.add( "value " + quoteOrMissing( oldValue ) + " -> " + quoteOrMissing( newValue ) );
+                }
+                // the other fields are only written when the proposal has them
+                String oldUnit = m != null && m.getUnit() != null ? m.getUnit().getUnitNameCV() : null;
+                if ( StringUtils.isNotBlank( pm.getUnit() ) && !pm.getUnit().equals( oldUnit ) ) {
+                    fields.add( "unit " + quoteOrMissing( oldUnit ) + " -> " + quoteOrMissing( pm.getUnit() ) );
+                }
+                String oldType = m != null && m.getType() != null ? m.getType().name() : null;
+                if ( pm.getType() != null && !pm.getType().equals( oldType ) ) {
+                    fields.add( "type " + quoteOrMissing( oldType ) + " -> " + quoteOrMissing( pm.getType() ) );
+                }
+                String oldRepresentation = m != null && m.getRepresentation() != null ? m.getRepresentation().name() : null;
+                if ( pm.getRepresentation() != null && !pm.getRepresentation().equals( oldRepresentation ) ) {
+                    fields.add( "representation " + quoteOrMissing( oldRepresentation ) + " -> "
+                            + quoteOrMissing( pm.getRepresentation() ) );
+                }
+                if ( !fields.isEmpty() ) {
+                    changes.add( "factor value " + pv.getId() + ": " + String.join( ", ", fields ) );
+                }
+            }
+        }
+        return changes.isEmpty() ? "" : " Measurements changed: " + String.join( "; ", changes ) + ".";
+    }
+
+    private static String quoteOrMissing( @Nullable String value ) {
+        return value != null ? "\"" + value + "\"" : "missing";
     }
 
     /**
