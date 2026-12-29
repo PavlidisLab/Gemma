@@ -4661,7 +4661,10 @@ public class DatasetsWebService {
      */
     @Data
     public static class MeasurementRef {
+        /** {@code null} = no change; {@code ""} = set the value to missing. */
         @Nullable
+        @Schema(description = "The measured value. Omitted or null means no change; an empty string sets the value "
+                + "to missing.")
         private String value;
         @Nullable
         private String unit;
@@ -6441,11 +6444,12 @@ public class DatasetsWebService {
 
     @Nullable
     private static MeasurementValueObject mapMeasurement( @Nullable MeasurementRef m ) {
-        if ( m == null || StringUtils.isBlank( m.getValue() ) ) {
+        // an absent value is "no change"; an empty one clears the value, leaving the measurement missing
+        if ( m == null || m.getValue() == null ) {
             return null;
         }
         MeasurementValueObject mo = new MeasurementValueObject();
-        mo.setValue( m.getValue() );
+        mo.setValue( StringUtils.isBlank( m.getValue() ) ? "" : m.getValue() );
         mo.setUnit( m.getUnit() );
         mo.setType( m.getType() );
         mo.setRepresentation( m.getRepresentation() );

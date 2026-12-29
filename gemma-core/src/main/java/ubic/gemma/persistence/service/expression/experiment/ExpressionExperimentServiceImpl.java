@@ -1539,7 +1539,7 @@ public class ExpressionExperimentServiceImpl
         String currentUnit = m.getUnit() != null ? m.getUnit().getUnitNameCV() : null;
         String currentType = m.getType() != null ? m.getType().name() : null;
         String currentRepresentation = m.getRepresentation() != null ? m.getRepresentation().name() : null;
-        return !Objects.equals( m.getValue(), proposed.getValue() )
+        return !Objects.equals( m.getValue(), StringUtils.stripToNull( proposed.getValue() ) )
                 || !Objects.equals( currentUnit, proposed.getUnit() )
                 || !Objects.equals( currentType, proposed.getType() )
                 || !Objects.equals( currentRepresentation, proposed.getRepresentation() );
@@ -1826,7 +1826,12 @@ public class ExpressionExperimentServiceImpl
             m = Measurement.Factory.newInstance();
             fv.setMeasurement( m );
         }
-        m.setValue( pm.getValue() );
+        // a blank value means missing; the factor value's own copy of the value has to go with it
+        m.setValue( StringUtils.stripToNull( pm.getValue() ) );
+        if ( m.getValue() == null ) {
+            //noinspection deprecation
+            fv.setValue( null );
+        }
         if ( pm.getRepresentation() != null ) {
             m.setRepresentation( PrimitiveType.valueOf( pm.getRepresentation() ) );
         }

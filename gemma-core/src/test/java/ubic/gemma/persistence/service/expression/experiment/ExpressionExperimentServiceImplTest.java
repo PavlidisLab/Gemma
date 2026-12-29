@@ -1551,6 +1551,27 @@ public class ExpressionExperimentServiceImplTest extends BaseTest5 {
         assertThat( day7Fv.getMeasurement().getValue() ).isEqualTo( "37" );
     }
 
+    @Test
+    public void testApplyEmptyMeasurementValueSetsItMissing() {
+        buildContinuousFixture();
+        //noinspection deprecation
+        day7Fv.setValue( "" );
+
+        ExperimentalDesignValueObject proposal = mirrorProposal();
+        MeasurementValueObject cleared = new MeasurementValueObject();
+        cleared.setValue( "" );
+        designFv( proposal, 200L ).setMeasurementObject( cleared );
+        designFv( proposal, 200L ).setValue( null );
+
+        DesignApplyOutcome outcome = svc.applyDesignChange( fixture, proposal );
+
+        assertThat( outcome.isApplied() ).isTrue();
+        assertThat( day7Fv.getMeasurement() ).isNotNull();
+        assertThat( day7Fv.getMeasurement().getValue() ).isNull();
+        //noinspection deprecation
+        assertThat( day7Fv.getValue() ).isNull();
+    }
+
     /**
      * W14 — a newly created continuous factor value must keep its unit. {@code createFactorValue} copies the
      * measurement's value, representation and type; the unit is what makes "37" mean anything.
