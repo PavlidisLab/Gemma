@@ -27,6 +27,7 @@ import ubic.gemma.model.common.auditAndSecurity.curation.TicketEvent;
 import ubic.gemma.model.common.auditAndSecurity.curation.ScreeningResult;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketEventType;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketPriority;
+import ubic.gemma.model.common.auditAndSecurity.curation.TicketProgressValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSearchHitValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSummaryForTargetValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketState;
@@ -742,5 +743,17 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
         TicketEvent e = TicketEvent.Factory.newInstance( type, actor, jsonPayload );
         e.setTicket( t );
         t.getEvents().add( e );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TicketProgressValueObject> getProgress( String titlePrefix, boolean openOnly,
+            @Nullable String commentPrefix, int limit ) {
+        Assert.notNull( titlePrefix, "Title prefix cannot be null." );
+        Assert.isTrue( limit > 0, "Limit must be greater than zero." );
+        String trimmed = titlePrefix.trim();
+        Assert.hasText( trimmed, "Title prefix cannot be blank." );
+        String cp = commentPrefix == null || commentPrefix.trim().isEmpty() ? null : commentPrefix.trim();
+        return ticketDao.findProgressByTitlePrefix( trimmed, openOnly, cp, limit );
     }
 }

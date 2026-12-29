@@ -622,6 +622,22 @@ public class AnnDataSingleCellDataLoaderTest extends BaseTest5 {
         }
     }
 
+    @Test
+    public void testGeneIdColumnName() throws IOException {
+        try ( AnnDataSingleCellDataLoader loader = createLoader() ) {
+            loader.setGeneIdColumnName( "no such column" );
+            assertThatThrownBy( loader::getGenes ).hasMessageContaining( "no gene column named" );
+        }
+    }
+
+    @Test
+    public void testPreferGeneIds() {
+        assertThat( AnnDataSingleCellDataLoader.preferGeneIds(
+                Arrays.asList( "AATK", "ND1", "A", "B", "C" ),
+                Arrays.asList( "ENSG00000181409", "nan", "ENSG1", "ENSG1", "" ) ) )
+                .containsExactly( "ENSG00000181409", "ND1", "A", "B", "C" );
+    }
+
     private AnnDataSingleCellDataLoader createLoader() throws IOException {
         Path dataPath = new ClassPathResource( "/data/loader/expression/singleCell/GSE225158_BU_OUD_Striatum_refined_all_SeuratObj_N22.h5ad" ).getFile().toPath();
         AnnDataSingleCellDataLoader loader = new AnnDataSingleCellDataLoader( dataPath );

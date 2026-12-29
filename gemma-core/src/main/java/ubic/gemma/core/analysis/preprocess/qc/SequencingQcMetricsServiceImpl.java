@@ -17,6 +17,7 @@ import ubic.gemma.persistence.service.expression.experiment.ExpressionExperiment
 import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 /**
@@ -61,9 +62,14 @@ public class SequencingQcMetricsServiceImpl implements SequencingQcMetricsServic
 
     @Override
     public Optional<SequencingQcMetrics> getSequencingQcMetrics( ExpressionExperiment ee ) throws IOException {
+        return getSequencingQcMetrics( ee, null );
+    }
+
+    @Override
+    public Optional<SequencingQcMetrics> getSequencingQcMetrics( ExpressionExperiment ee, @Nullable Path reportFile ) throws IOException {
         Collection<BioAssay> bioAssays = ee.getBioAssays();
 
-        GeneralStats stats = readGeneralStats( ee );
+        GeneralStats stats = reportFile != null ? readGeneralStats( ee, reportFile ) : readGeneralStats( ee );
 
         if ( stats == null && bioAssays.stream().allMatch( ba -> ba.getSequenceReadCount() == null ) ) {
             return Optional.empty();
@@ -155,33 +161,41 @@ public class SequencingQcMetricsServiceImpl implements SequencingQcMetricsServic
         try ( LockedPath report = expressionDataFileService
                 .getMetadataFile( ee, ExpressionExperimentMetaFileType.RNASEQ_PIPELINE_REPORT_DATA, false )
                 .orElse( null ) ) {
-            if ( report == null || !Files.isReadable( report.getPath() ) ) {
+            if ( report == null ) {
                 return null;
             }
-            GeneralStats stats = new GeneralStats();
-            try ( JsonParser parser = objectMapper.getFactory().createParser( report.getPath().toFile() ) ) {
-                if ( parser.nextToken() != JsonToken.START_OBJECT ) {
-                    log.warn( "MultiQC report for " + ee.getShortName() + " is not a JSON object; ignoring it." );
-                    return null;
-                }
-                while ( parser.nextToken() == JsonToken.FIELD_NAME ) {
-                    String field = parser.currentName();
-                    parser.nextToken();
-                    if ( "report_general_stats_data".equals( field ) ) {
-                        collectSections( objectMapper.readTree( parser ), stats.sections );
-                    } else if ( "report_general_stats_headers".equals( field ) ) {
-                        collectSections( objectMapper.readTree( parser ), stats.headers );
-                    } else {
-                        parser.skipChildren();
-                    }
-                }
-            }
-            if ( stats.sections.isEmpty() ) {
-                log.warn( "MultiQC report for " + ee.getShortName() + " has no general-stats data." );
-                return null;
-            }
-            return stats;
+            return readGeneralStats( ee, report.getPath() );
         }
+    }
+
+    @Nullable
+    private GeneralStats readGeneralStats( ExpressionExperiment ee, Path report ) throws IOException {
+        if ( !Files.isReadable( report ) ) {
+            return null;
+        }
+        GeneralStats stats = new GeneralStats();
+        try ( JsonParser parser = objectMapper.getFactory().createParser( report.toFile() ) ) {
+            if ( parser.nextToken() != JsonToken.START_OBJECT ) {
+                log.warn( "MultiQC report for " + ee.getShortName() + " is not a JSON object; ignoring it." );
+                return null;
+            }
+            while ( parser.nextToken() == JsonToken.FIELD_NAME ) {
+                String field = parser.currentName();
+                parser.nextToken();
+                if ( "report_general_stats_data".equals( field ) ) {
+                    collectSections( objectMapper.readTree( parser ), stats.sections );
+                } else if ( "report_general_stats_headers".equals( field ) ) {
+                    collectSections( objectMapper.readTree( parser ), stats.headers );
+                } else {
+                    parser.skipChildren();
+                }
+            }
+        }
+        if ( stats.sections.isEmpty() ) {
+            log.warn( "MultiQC report for " + ee.getShortName() + " has no general-stats data." );
+            return null;
+        }
+        return stats;
     }
 
     /**

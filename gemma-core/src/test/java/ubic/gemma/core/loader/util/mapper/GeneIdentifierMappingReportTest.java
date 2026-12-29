@@ -1,12 +1,17 @@
 package ubic.gemma.core.loader.util.mapper;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import ubic.gemma.model.expression.designElement.CompositeSequence;
 import ubic.gemma.model.genome.Gene;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 
 /**
  * Identifiers are resolved by NCBI ID, then Ensembl ID, then symbol; a symbol shared by two elements is refused, and
@@ -73,4 +78,32 @@ class GeneIdentifierMappingReportTest {
         assertThat( r.getOverlap() ).isEqualTo( 1.0 / 3, org.assertj.core.data.Offset.offset( 0.001 ) );
         assertThat( r.summarize( 5 ) ).contains( "2 matched nothing" ).contains( "MT-ND1" );
     }
+
+    @Test
+    void aPreviousSymbolIsReadOnlyWhenItLeadsToOneFreeElement( @TempDir Path dir ) throws IOException {
+        CompositeSequence lmtk1 = element( 1, 1, "ENSG1", "LMTK1" );
+        element( 2, 2, "ENSG2", "TAKEN" );
+        element( 3, 3, "ENSG3", "MERGED" );
+        element( 4, 4, "ENSG4", "GENEA" );
+        element( 5, 5, "ENSG5", "GENEB" );
+        Path hgnc = Files.write( dir.resolve( "hgnc.txt" ), Arrays.asList(
+                "hgnc_id\tsymbol\talias_symbol\tprev_symbol",
+                "1\tLMTK1\tANALIAS\tAATK",
+                "2\tTAKEN\t\tOLDTAKEN",
+                "3\tMERGED\t\t\"OLD1|OLD2\"",
+                "4\tGENEA\t\tSHARED",
+                "5\tGENEB\t\tSHARED" ) );
+        List<String> identifiers = Arrays.asList( "AATK", "ANALIAS", "TAKEN", "OLDTAKEN", "OLD1", "OLD2", "SHARED" );
+        List<DesignElementMapper> mappers = new ArrayList<>( Arrays.asList( new NcbiIdDesignElementMapper( cs2g ),
+                new EnsemblIdDesignElementMapper( cs2g ), new OfficialSymbolDesignElementMapper( cs2g ) ) );
+        PreviousSymbolDesignElementMapper previous = PreviousSymbolDesignElementMapper.create(
+                HgncPreviousSymbols.read( hgnc ), mappers, platform, identifiers );
+        mappers.add( previous );
+        GeneIdentifierMappingReport r = new GeneIdentifierMappingReport( mappers, platform, identifiers );
+
+        assertThat( previous.getRenames() ).containsExactly( entry( "AATK", "LMTK1" ) );
+        assertThat( r.getResolved() ).containsEntry( "AATK", lmtk1 ).containsOnlyKeys( "AATK", "TAKEN" );
+        assertThat( r.summarize( 10 ) ).contains( "1 by HGNC previous symbol" );
+    }
 }
+

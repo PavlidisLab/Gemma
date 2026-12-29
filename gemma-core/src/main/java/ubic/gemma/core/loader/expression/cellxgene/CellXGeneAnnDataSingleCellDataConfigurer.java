@@ -148,6 +148,7 @@ public class CellXGeneAnnDataSingleCellDataConfigurer implements SingleCellDataL
             if ( annDataConfig.getCellTypeUriFactorName() != null ) {
                 loader.setCellTypeUriFactorName( annDataConfig.getCellTypeUriFactorName() );
             }
+            loader.setGeneIdColumnName( annDataConfig.getGeneIdColumnName() );
         } else if ( wasTransposedOnDisk ) {
             loader.setTranspose( false );
         }

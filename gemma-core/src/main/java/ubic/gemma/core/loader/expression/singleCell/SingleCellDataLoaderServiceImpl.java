@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.lang.Nullable;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.Assert;
 import ubic.gemma.core.loader.expression.cellxgene.CellXGeneAnnDataSingleCellDataConfigurer;
@@ -334,6 +335,17 @@ public class SingleCellDataLoaderServiceImpl implements SingleCellDataLoaderServ
         return qt;
     }
 
+    /**
+     * Append a note to a description, after a space.
+     */
+    static String appendNote( @Nullable String description, String note ) {
+        String n = note.trim();
+        if ( description == null || description.trim().isEmpty() ) {
+            return n;
+        }
+        return description.trim() + " " + n;
+    }
+
     private void applyQuantitationTypeOverrides( QuantitationType qt, SingleCellDataLoaderConfig config ) {
         // apply any overrides
         if ( config.getQuantitationTypeNewName() != null ) {
@@ -343,6 +355,10 @@ public class SingleCellDataLoaderServiceImpl implements SingleCellDataLoaderServ
         if ( config.getQuantitationTypeNewType() != null ) {
             log.info( "Overriding the type to " + config.getQuantitationTypeNewType() + " (was " + qt.getType() + ")." );
             qt.setType( config.getQuantitationTypeNewType() );
+        }
+        if ( config.getQuantitationTypeNote() != null ) {
+            qt.setDescription( appendNote( qt.getDescription(), config.getQuantitationTypeNote() ) );
+            log.info( "Added a note to the description of " + qt + ": " + config.getQuantitationTypeNote() );
         }
         if ( config.getQuantitationTypeNewScaleType() != null ) {
             log.info( "Overriding the scale type to " + config.getQuantitationTypeNewScaleType() + " (was " + qt.getScale() + ")." );
@@ -476,10 +492,23 @@ public class SingleCellDataLoaderServiceImpl implements SingleCellDataLoaderServ
             Set<String> genes = loader.getGenes();
             platform = arrayDesignService.thawCompositeSequences( platform );
             List<DesignElementMapper> mappers = createElementsMappers( platform );
+            PreviousSymbolDesignElementMapper previousSymbols = null;
+            if ( config.getHgncFile() != null ) {
+                Assert.isTrue( "human".equalsIgnoreCase( platform.getPrimaryTaxon().getCommonName() ), "HGNC symbols can only be used for human data." );
+                previousSymbols = PreviousSymbolDesignElementMapper.create( HgncPreviousSymbols.read( config.getHgncFile() ),
+                        mappers, platform.getCompositeSequences(), genes );
+                // after the official symbols, ahead of the gene names
+                mappers.add( mappers.size() - 1, previousSymbols );
+            }
             mapper = chain( mappers );
             GeneIdentifierMappingReport mapping = new GeneIdentifierMappingReport( mappers, platform.getCompositeSequences(), genes );
             mappingDetails = String.format( "Genes are mapped by %s. %.2f%% of genes are mapped and %.2f%% of the platform elements are covered. %s",
                     mapper.getName(), 100.0 * mapping.getOverlap(), 100.0 * mapping.getCoverage(), mapping.summarize( 20 ) );
+            if ( previousSymbols != null && !previousSymbols.getRenames().isEmpty() ) {
+                mappingDetails += " Read as a previous HGNC symbol: " + previousSymbols.getRenames().entrySet().stream()
+                        .map( e -> e.getKey() + " as " + e.getValue() )
+                        .collect( Collectors.joining( ", " ) ) + ".";
+            }
             log.info( mappingDetails );
             if ( !mapping.getAmbiguous().isEmpty() ) {
                 log.warn( "Ambiguous gene identifiers, not stored: " + String.join( ", ", mapping.getAmbiguous() ) );

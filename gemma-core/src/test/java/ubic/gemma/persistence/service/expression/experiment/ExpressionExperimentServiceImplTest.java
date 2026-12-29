@@ -45,6 +45,9 @@ import ubic.gemma.model.common.description.CharacteristicValueObject;
 import ubic.gemma.model.common.measurement.Measurement;
 import ubic.gemma.model.common.measurement.MeasurementType;
 import ubic.gemma.model.common.measurement.MeasurementValueObject;
+import org.springframework.expression.spel.standard.SpelExpressionParser;
+import org.springframework.expression.spel.support.StandardEvaluationContext;
+import ubic.gemma.core.security.audit.AuditedConditional;
 import ubic.gemma.model.common.measurement.Unit;
 import ubic.gemma.model.common.quantitationtype.PrimitiveType;
 import ubic.gemma.model.common.quantitationtype.QuantitationType;
@@ -1549,6 +1552,39 @@ public class ExpressionExperimentServiceImplTest extends BaseTest5 {
         assertThat( outcome.isApplied() ).isTrue();
         assertThat( day7Fv.getMeasurement() ).isNotNull();
         assertThat( day7Fv.getMeasurement().getValue() ).isEqualTo( "37" );
+    }
+
+    @Test
+    public void testApplyEmptyMeasurementValueSetsItMissing() throws NoSuchMethodException {
+        buildContinuousFixture();
+        //noinspection deprecation
+        day7Fv.setValue( "" );
+
+        ExperimentalDesignValueObject proposal = mirrorProposal();
+        MeasurementValueObject cleared = new MeasurementValueObject();
+        cleared.setValue( "" );
+        designFv( proposal, 200L ).setMeasurementObject( cleared );
+        designFv( proposal, 200L ).setValue( null );
+
+        DesignApplyOutcome outcome = svc.applyDesignChange( fixture, proposal );
+
+        assertThat( outcome.isApplied() ).isTrue();
+        assertThat( day7Fv.getMeasurement() ).isNotNull();
+        assertThat( day7Fv.getMeasurement().getValue() ).isNull();
+        //noinspection deprecation
+        assertThat( day7Fv.getValue() ).isNull();
+        assertThat( outcome.getMeasurementNote() )
+                .isEqualTo( " Measurements changed: factor value 200: value \"7\" -> missing." );
+
+        // the note has to reach the audit event, through the SpEL on the annotation
+        String spel = ExpressionExperimentServiceImpl.class
+                .getMethod( "applyDesignChange", ExpressionExperiment.class, ExperimentalDesignValueObject.class )
+                .getAnnotation( AuditedConditional.class ).messageSpel();
+        StandardEvaluationContext context = new StandardEvaluationContext();
+        context.setVariable( "result", outcome );
+        assertThat( new SpelExpressionParser().parseExpression( spel ).getValue( context, String.class ) )
+                .startsWith( "Design replaced via REST" )
+                .endsWith( "value \"7\" -> missing." );
     }
 
     /**

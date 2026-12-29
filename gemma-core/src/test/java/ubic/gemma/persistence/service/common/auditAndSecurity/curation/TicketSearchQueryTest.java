@@ -159,4 +159,28 @@ public class TicketSearchQueryTest {
                 7L, "empty", TicketState.OPEN, TicketType.GENERIC, 0L, new Date(), TicketPriority.NORMAL } );
         assertThat( hit.getTargetCount() ).isZero();
     }
+
+    @Test
+    public void progressQuery_isScalarAndNeverNamesTheTargetsOrEventsCollections() {
+        String hql = TicketDaoImpl.buildProgressHql( true );
+        assertThat( hql ).contains( "lower(t.name) like :prefix escape '~'" ).contains( "t.state in :openStates" )
+                .contains( "t.type <> :scratchpadType" ).doesNotContain( "t.targets" ).doesNotContain( "t.events" );
+        assertThat( TicketDaoImpl.buildProgressHql( false ) ).doesNotContain( ":openStates" );
+    }
+
+    @Test
+    public void latestCommentQuery_filtersToCommentsAndOrdersNewestFirst() {
+        assertThat( TicketDaoImpl.buildLatestCommentHql( false ) ).contains( "e.type = :commented" )
+                .contains( "order by e.occurredAt desc, e.id desc" ).doesNotContain( ":plain" );
+        assertThat( TicketDaoImpl.buildLatestCommentHql( true ) ).contains( ":plain" ).contains( ":quoted" );
+    }
+
+    @Test
+    public void commentText_unquotesAJsonStringAndLeavesEverythingElse() {
+        assertThat( TicketDaoImpl.commentText( "\"Blocked: say \\\"x\\\"\"" ) ).isEqualTo( "Blocked: say \"x\"" );
+        assertThat( TicketDaoImpl.commentText( "plain" ) ).isEqualTo( "plain" );
+        assertThat( TicketDaoImpl.commentText( "{\"a\":1}" ) ).isEqualTo( "{\"a\":1}" );
+        assertThat( TicketDaoImpl.commentText( "\"unterminated" ) ).isEqualTo( "\"unterminated" );
+        assertThat( TicketDaoImpl.commentText( null ) ).isNull();
+    }
 }

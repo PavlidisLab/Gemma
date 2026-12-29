@@ -1,5 +1,7 @@
 package ubic.gemma.core.loader.expression;
 
+import java.util.Collection;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -7,10 +9,12 @@ import org.springframework.test.util.ReflectionTestUtils;
 import ubic.gemma.core.analysis.preprocess.PreprocessingException;
 import ubic.gemma.core.analysis.preprocess.PreprocessorService;
 import ubic.gemma.core.datastructure.matrix.ExpressionDataDoubleMatrix;
+import ubic.gemma.core.loader.expression.sequencing.SequencingMetadata;
 import ubic.gemma.core.util.matrix.DenseDoubleMatrix;
 import ubic.gemma.core.util.matrix.DoubleMatrix;
 import ubic.gemma.model.common.quantitationtype.*;
 import ubic.gemma.model.expression.arrayDesign.ArrayDesign;
+import ubic.gemma.model.expression.arrayDesign.TechnologyType;
 import ubic.gemma.model.expression.bioAssay.BioAssay;
 import ubic.gemma.model.expression.bioAssayData.BioAssayDimension;
 import ubic.gemma.model.expression.bioAssayData.RawExpressionDataVector;
@@ -172,6 +176,22 @@ public class DataUpdaterImplTest {
      * Post-processing redoes the differential expression analyses, which read the counts.
      */
     @Test
+    public void testAddCountDataNamesTheSourceOnTheQuantitationTypes() {
+        dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, Collections.emptyMap(), false, false,
+                new CountDataSource( "ARCHS4 test", "file x.h5" ) );
+
+        ArgumentCaptor<Collection<RawExpressionDataVector>> log2cpm = ArgumentCaptor.captor();
+        verify( experimentService ).replaceAllRawDataVectors( same( ee ), log2cpm.capture() );
+        assertThat( log2cpm.getValue() ).extracting( v -> v.getQuantitationType().getName() ).containsOnly( "log2cpm (ARCHS4 test)" );
+        ArgumentCaptor<ExpressionDataDoubleMatrix> counts = ArgumentCaptor.captor();
+        verify( self ).addData( same( ee ), same( platform ), counts.capture() );
+        assertThat( counts.getValue().getQuantitationTypes() ).singleElement().satisfies( qt -> {
+            assertThat( qt.getName() ).isEqualTo( "Counts (ARCHS4 test)" );
+            assertThat( qt.getDescription() ).endsWith( "Source: file x.h5" );
+        } );
+    }
+
+    @Test
     public void testAddCountDataStoresTheCountsBeforePostprocessing() {
         dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, Collections.emptyMap(), false );
 
@@ -184,7 +204,7 @@ public class DataUpdaterImplTest {
     @Test
     public void testLog2cpmFromCountsReportsAFailureAndRestoresTheCountsAsPreferred() {
         QuantitationType countQt = countQt();
-        when( rawExpressionDataVectorService.find( countQt ) ).thenReturn( countVectors( countQt ) );
+        when( rawExpressionDataVectorService.findAndThaw( countQt ) ).thenReturn( countVectors( countQt ) );
         doThrow( new RuntimeException( "database unavailable" ) )
                 .doNothing()
                 .when( qtService ).update( countQt );
@@ -201,7 +221,7 @@ public class DataUpdaterImplTest {
     @Test
     public void testLog2cpmFromCountsLeavesTheCountsNonPreferredWhenOnlyPostprocessingFails() {
         QuantitationType countQt = countQt();
-        when( rawExpressionDataVectorService.find( countQt ) ).thenReturn( countVectors( countQt ) );
+        when( rawExpressionDataVectorService.findAndThaw( countQt ) ).thenReturn( countVectors( countQt ) );
         RawDataPostprocessingException failure = new RawDataPostprocessingException( ee, "added", new RuntimeException( "PCA failed" ) );
         doThrow( failure ).when( self ).addData( same( ee ), same( platform ), any() );
 
@@ -226,6 +246,83 @@ public class DataUpdaterImplTest {
         assertThat( ee.getBioAssays() ).hasSize( 3 );
         verify( experimentService, never() ).update( any( ExpressionExperiment.class ) );
         verify( bioAssayService, never() ).remove( any( BioAssay.class ) );
+    }
+
+    /**
+     * Declared LINEAR, but the values are on a log2 scale: processing refuses that, so replacing must not start.
+     */
+    @Test
+    public void testReplaceDataRefusesAMicroarrayQuantitationTypeThatContradictsTheValuesAndChangesNothing() {
+        platform.setTechnologyType( TechnologyType.ONECOLOR );
+        assertThatThrownBy( () -> dataUpdater.replaceData( ee, platform, doubleQt( "test data" ), matrix( "gene1", "gene2" ) ) )
+                .isInstanceOf( ImplausibleQuantificationException.class )
+                .hasMessageContaining( "nothing was changed" );
+        verify( experimentService, never() ).replaceAllRawDataVectors( any(), anyCollection() );
+        verifyNoInteractions( preprocessorService );
+    }
+
+    @Test
+    public void testAddCountDataFailsOnASampleWithoutReadsBeforeAnythingChangesEvenWhenForced() {
+        DoubleMatrix<String, String> counts = matrix( "gene1", "gene2" );
+        counts.set( 0, 2, 0.0 );
+        counts.set( 1, 2, 0.0 );
+        assertThatThrownBy( () -> dataUpdater.addCountData( ee, platform, counts, null, Collections.emptyMap(), false, true ) )
+                .hasMessageContaining( "sample3 had no reads" );
+        verify( experimentService, never() ).replaceAllRawDataVectors( any(), anyCollection() );
+    }
+
+    @Test
+    public void testAddCountDataRemovesNoSampleWhenTheRpkmColumnsDoNotMatch() {
+        DoubleMatrix<String, String> counts = matrix( Arrays.asList( "sample1", "sample2" ), "gene1", "gene2" );
+        DoubleMatrix<String, String> rpkm = matrix( Arrays.asList( "sample1", "sample3" ), "gene1", "gene2" );
+        assertThatThrownBy( () -> dataUpdater.addCountData( ee, platform, counts, rpkm, Collections.emptyMap(), true ) )
+                .hasMessageContaining( "RPKM" );
+        verify( experimentService, never() ).update( any( ExpressionExperiment.class ) );
+        verifyNoInteractions( bioAssayService );
+        verify( experimentService, never() ).replaceAllRawDataVectors( any(), anyCollection() );
+    }
+
+    private Map<BioAssay, SequencingMetadata> uniquelyMapped( long reads ) {
+        Map<BioAssay, SequencingMetadata> m = new HashMap<>();
+        for ( BioAssay ba : assays ) {
+            m.put( ba, SequencingMetadata.builder().uniquelyMappedReads( reads ).build() );
+        }
+        return m;
+    }
+
+    /**
+     * The counts of the test matrix total about 20 per sample, far below the reads the aligner reports.
+     */
+    @Test
+    public void testAddCountDataRefusesCountsFarBelowTheUniquelyMappedReadsAndChangesNothing() {
+        assertThatThrownBy( () -> dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null,
+                uniquelyMapped( 20_000_000L ), true ) )
+                .isInstanceOf( ImplausibleQuantificationException.class )
+                .hasMessageContaining( "GSE1" )
+                .hasMessageContaining( "uniquely mapped reads" )
+                .hasMessageContaining( "nothing was changed" );
+        verify( experimentService, never() ).replaceAllRawDataVectors( any(), anyCollection() );
+        verify( experimentService, never() ).update( any( ExpressionExperiment.class ) );
+        verifyNoInteractions( bioAssayService );
+        verifyNoInteractions( preprocessorService );
+    }
+
+    @Test
+    public void testAddCountDataWithForceStoresTheCountsAndRecordsTheOverride() {
+        DataUpdaterAuditService audit = mock();
+        ReflectionTestUtils.setField( dataUpdater, "dataUpdaterAuditService", audit );
+
+        dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, uniquelyMapped( 20_000_000L ), false, true );
+
+        verify( experimentService ).replaceAllRawDataVectors( same( ee ), anyCollection() );
+        verify( audit ).recordDataReplaced( same( ee ), contains( "plausibility checks" ) );
+    }
+
+    @Test
+    public void testAddCountDataAcceptsCountsCloseToTheUniquelyMappedReads() {
+        dataUpdater.addCountData( ee, platform, matrix( "gene1", "gene2" ), null, uniquelyMapped( 25 ), false );
+
+        verify( experimentService ).replaceAllRawDataVectors( same( ee ), anyCollection() );
     }
 
     private DoubleMatrix<String, String> matrix( String... rowNames ) {

@@ -28,6 +28,7 @@ import ubic.gemma.model.common.auditAndSecurity.curation.Ticket;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketEventValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketMode;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketPriority;
+import ubic.gemma.model.common.auditAndSecurity.curation.TicketProgressValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSearchHitValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSummaryForTargetValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketState;
@@ -570,6 +571,43 @@ public class TicketsWebService {
         // rule the rest of this API already applies (/experiment-sets, /datasets/search).
         int limit = limitArg.getValue();
         return respond( ticketService.searchTickets( query, openOnly, callerContactIdOrNull(), limit ) );
+    }
+
+    /**
+     * Thin per-ticket progress rows, for a table with one row per ticket. Unlike {@code GET /tickets} it carries
+     * no {@code targets} or {@code events}, so a ticket with tens of thousands of targets is one small row.
+     */
+    @GET
+    @Path("/progress")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(summary = "Per-ticket progress: owner, state, due date, target counts by status, latest comment",
+            description = "One row per ticket whose title starts with `titlePrefix` (case-insensitive), most recently "
+                    + "updated first. Each row carries `assigneeId`/`assigneeName`, `state`, `priority`, `dueDate`, "
+                    + "`targetCount`, `targetCountsByStatus` (NOT_DONE, UNDERWAY and DONE, each present and zero when "
+                    + "empty) and `latestComment`/`latestCommentAt`, the most recent COMMENTED event. Counts and the "
+                    + "comment are computed in SQL; no target or event is loaded.\n\n"
+                    + "`commentPrefix`, when given, restricts `latestComment` to the latest comment whose text starts "
+                    + "with it (for example `Blocked:`); a ticket with none gets null.\n\n"
+                    + "`openOnly` defaults to **false** here, since a finished ticket is still a row in a tracking "
+                    + "table. Scratchpads are never listed. `limit` defaults to 50 and is refused with a 400 above 100.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "The progress rows.", useReturnTypeSchema = true, content = @Content())
+            })
+    public ResponseDataObject<List<TicketProgressValueObject>> getTicketProgress(
+            @Parameter(description = "Ticket title prefix, for example `Expansion:`. Required.", required = true)
+            @QueryParam("titlePrefix") String titlePrefix,
+            @Parameter(description = "If true, restrict to OPEN/IN_PROGRESS tickets.")
+            @QueryParam("openOnly") @DefaultValue("false") boolean openOnly,
+            @Parameter(description = "Restrict `latestComment` to comments starting with this text, e.g. `Blocked:`.")
+            @QueryParam("commentPrefix") String commentPrefix,
+            @Parameter(description = "Maximum number of tickets to return.",
+                    schema = @Schema(type = "integer", defaultValue = "50", minimum = "1"))
+            @QueryParam("limit") @DefaultValue("50") LimitArg limitArg
+    ) {
+        if ( titlePrefix == null || titlePrefix.trim().isEmpty() ) {
+            throw new BadRequestException( "A titlePrefix must be supplied." );
+        }
+        return respond( ticketService.getProgress( titlePrefix, openOnly, commentPrefix, limitArg.getValue() ) );
     }
 
     /**

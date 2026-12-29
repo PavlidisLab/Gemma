@@ -35,6 +35,7 @@ import ubic.gemma.persistence.util.CursorPage;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketEventType;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketMode;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketPriority;
+import ubic.gemma.model.common.auditAndSecurity.curation.TicketProgressValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSearchHitValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSummaryForTargetValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketState;
@@ -811,6 +812,37 @@ public class TicketPersistenceIT extends BaseIntegrationTest5 {
                 throw new AssertionError( "unexpected hit " + h.getId() );
             }
         }
+    }
+
+    @Test
+    @DisplayName("progress: counts by status, assignee and the latest comment come from the database")
+    public void progress_countsAssigneeAndLatestComment() {
+        String tag = "Progress" + UUID.randomUUID().toString().replace( "-", "" );
+        Ticket t = openWithTargets( TicketType.CURATION, tag + ": gap", 3 );
+        Ticket other = openWithTargets( TicketType.CURATION, "other " + tag, 1 );
+        ticketService.assign( t, reporter, reporter );
+        Long firstTarget = t.getTargets().iterator().next().getId();
+        ticketService.updateTargetStatus( t, firstTarget, TicketTargetStatus.DONE, reporter );
+        ticketService.addComment( t, reporter, "Blocked: waiting on data" );
+        ticketService.addComment( t, reporter, "plain note" );
+        flushAndClear();
+
+        List<TicketProgressValueObject> rows = ticketDao.findProgressByTitlePrefix( tag.toLowerCase(), false, null, 20 );
+        assertEquals( 1, rows.size(), "the prefix must not match a title that merely contains it" );
+        TicketProgressValueObject p = rows.get( 0 );
+        assertEquals( t.getId(), p.getId() );
+        assertEquals( 3L, p.getTargetCount() );
+        assertEquals( 1L, p.getTargetCountsByStatus().get( TicketTargetStatus.DONE ) );
+        assertEquals( 2L, p.getTargetCountsByStatus().get( TicketTargetStatus.NOT_DONE ) );
+        assertEquals( 0L, p.getTargetCountsByStatus().get( TicketTargetStatus.UNDERWAY ) );
+        assertEquals( reporter.getId(), p.getAssigneeId() );
+        assertEquals( "plain note", p.getLatestComment() );
+
+        TicketProgressValueObject blocked =
+                ticketDao.findProgressByTitlePrefix( tag, false, "Blocked:", 20 ).get( 0 );
+        assertEquals( "Blocked: waiting on data", blocked.getLatestComment() );
+        assertNull( ticketDao.findProgressByTitlePrefix( tag, false, "Nothing:", 20 ).get( 0 ).getLatestComment() );
+        assertNull( other.getAssignee() );
     }
 
     @Test

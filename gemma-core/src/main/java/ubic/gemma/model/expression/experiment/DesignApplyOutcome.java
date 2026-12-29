@@ -11,6 +11,7 @@
  */
 package ubic.gemma.model.expression.experiment;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Getter;
 import lombok.Setter;
@@ -51,6 +52,13 @@ public class DesignApplyOutcome implements Serializable {
 
     @Schema(description = "The DesignPreflightReport computed at apply-time. The authoritative gate; returned even on success so callers have a record of what was checked.")
     private DesignPreflightReport preflightAtApply;
+
+    /**
+     * Old and new values of the measurements this apply edited, for the {@code DesignChangeEvent} note, which is
+     * the only record of what a measurement was before. Empty when none were.
+     */
+    @JsonIgnore
+    private String measurementNote = "";
 
     public DesignApplyOutcome() {
     }

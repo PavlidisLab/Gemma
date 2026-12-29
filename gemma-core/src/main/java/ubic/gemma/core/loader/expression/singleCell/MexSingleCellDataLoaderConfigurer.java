@@ -81,14 +81,8 @@ public class MexSingleCellDataLoaderConfigurer extends AbstractMexSingleCellData
     protected boolean detectUnfiltered( String sampleName, Path sampleDir ) {
         BioAssay assay = requireNonNull( bioAssayBySampleName.get( sampleName ),
                 "No BioAssay with name " + sampleName + " found." );
-        if ( getGeoSample( assay ).map( GeoSample::getDataProcessing ).map( TenXCellRangerUtils::detect10xUnfiltered ).orElse( false ) ) {
-            return true;
-        } else if ( getGeoSample( assay ).map( GeoSample::getDataProcessing ).map( TenXCellRangerUtils::detect10xFiltered ).orElse( false ) ) {
-            return false;
-        } else {
-            log.warn( "Failed to detect if " + sampleName + " is unfiltered from its GEO metadata, will have to lookup the MEX file." );
-            return super.detectUnfiltered( sampleName, sampleDir );
-        }
+        return decideUnfiltered( sampleName, sampleDir,
+                getGeoSample( assay ).map( GeoSample::getDataProcessing ).map( TenXCellRangerUtils::detect10xUnfilteredFromDescription ).orElse( null ) );
     }
 
     @Override

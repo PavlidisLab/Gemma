@@ -18,7 +18,9 @@ import org.springframework.stereotype.Repository;
 import ubic.gemma.model.common.auditAndSecurity.Contact;
 import ubic.gemma.model.common.auditAndSecurity.curation.Ticket;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketEvent;
+import ubic.gemma.model.common.auditAndSecurity.curation.TicketEventType;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketPriority;
+import ubic.gemma.model.common.auditAndSecurity.curation.TicketProgressValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSearchHitValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketState;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSummaryForTargetValueObject;
@@ -679,5 +681,109 @@ public class TicketDaoImpl extends AbstractDao<Ticket> implements TicketDao {
             hits.add( TicketSearchHitValueObject.fromRow( row ) );
         }
         return hits;
+    }
+
+    /** Tickets for {@link #findProgressByTitlePrefix}; positional, read by that method. */
+    static final String PROGRESS_HQL = "select t.id, t.name, t.state, t.priority, t.dueDate, a.id, a.name, u.userName, t.updatedAt "
+            + "from Ticket t left join t.assignee a left join User u on u.id = a.id "
+            + "where lower(t.name) like :prefix escape '" + SEARCH_LIKE_ESCAPE + "' and t.type <> :scratchpadType";
+
+    static String buildProgressHql( boolean openOnly ) {
+        return PROGRESS_HQL + ( openOnly ? " and t.state in :openStates" : "" ) + " order by t.updatedAt desc";
+    }
+
+    /** Latest comment for one ticket; the prefix variant matches plain text or a JSON-quoted string. */
+    static String buildLatestCommentHql( boolean withPrefix ) {
+        return "select e.payload, e.occurredAt from TicketEvent e where e.ticket.id = :ticketId and e.type = :commented"
+                + ( withPrefix ? " and ( e.payload like :plain escape '" + SEARCH_LIKE_ESCAPE + "' or e.payload like :quoted escape '"
+                + SEARCH_LIKE_ESCAPE + "' )" : "" )
+                + " order by e.occurredAt desc, e.id desc";
+    }
+
+    @Override
+    public List<TicketProgressValueObject> findProgressByTitlePrefix( String titlePrefix, boolean openOnly,
+            @Nullable String commentPrefix, int limit ) {
+        org.hibernate.Session session = this.getSessionFactory().getCurrentSession();
+        org.hibernate.query.Query<?> q = session.createQuery( buildProgressHql( openOnly ) )
+                .setParameter( "prefix", escapeLike( titlePrefix.toLowerCase( Locale.ROOT ), SEARCH_LIKE_ESCAPE ) + "%" )
+                .setParameter( "scratchpadType", TicketType.SCRATCHPAD );
+        if ( openOnly ) {
+            q.setParameterList( "openStates", Arrays.asList( TicketState.OPEN, TicketState.IN_PROGRESS ) );
+        }
+        q.setMaxResults( limit );
+        //noinspection unchecked
+        List<Object[]> rows = ( List<Object[]> ) q.list();
+        Map<Long, TicketProgressValueObject> byId = new LinkedHashMap<>( rows.size() );
+        for ( Object[] row : rows ) {
+            TicketProgressValueObject vo = new TicketProgressValueObject();
+            vo.setId( ( Long ) row[0] );
+            vo.setTitle( ( String ) row[1] );
+            vo.setState( ( TicketState ) row[2] );
+            vo.setPriority( ( TicketPriority ) row[3] );
+            vo.setDueDate( ( Date ) row[4] );
+            vo.setAssigneeId( ( Long ) row[5] );
+            String name = row[6] == null ? null : ( ( String ) row[6] ).trim();
+            if ( name == null || name.isEmpty() ) {
+                name = row[7] == null ? null : ( ( String ) row[7] ).trim();
+            }
+            vo.setAssigneeName( name != null && name.isEmpty() ? null : name );
+            vo.setUpdatedAt( ( Date ) row[8] );
+            byId.put( vo.getId(), vo );
+        }
+        if ( byId.isEmpty() ) {
+            return new ArrayList<>();
+        }
+        // Counts: one grouped query over every ticket in the page, so no target row is loaded.
+        //noinspection unchecked
+        List<Object[]> counts = ( List<Object[]> ) session
+                .createQuery( "select tt.ticket.id, tt.status, count(tt.id) from TicketTarget tt "
+                        + "where tt.ticket.id in :ids group by tt.ticket.id, tt.status" )
+                .setParameterList( "ids", optimizeParameterList( byId.keySet() ) )
+                .list();
+        for ( Object[] c : counts ) {
+            TicketProgressValueObject vo = byId.get( ( Long ) c[0] );
+            if ( vo == null ) {
+                continue;
+            }
+            long n = ( ( Number ) c[2] ).longValue();
+            vo.getTargetCountsByStatus().put( ( TicketTargetStatus ) c[1], n );
+            vo.setTargetCount( vo.getTargetCount() + n );
+        }
+        for ( TicketProgressValueObject vo : byId.values() ) {
+            org.hibernate.query.Query<?> cq = session.createQuery( buildLatestCommentHql( commentPrefix != null ) )
+                    .setParameter( "ticketId", vo.getId() )
+                    .setParameter( "commented", TicketEventType.COMMENTED );
+            if ( commentPrefix != null ) {
+                String escaped = escapeLike( commentPrefix, SEARCH_LIKE_ESCAPE );
+                cq.setParameter( "plain", escaped + "%" );
+                cq.setParameter( "quoted", "\"" + escaped + "%" );
+            }
+            cq.setMaxResults( 1 );
+            Object[] latest = ( Object[] ) cq.uniqueResult();
+            if ( latest != null ) {
+                vo.setLatestComment( commentText( ( String ) latest[0] ) );
+                vo.setLatestCommentAt( ( Date ) latest[1] );
+            }
+        }
+        return new ArrayList<>( byId.values() );
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper COMMENT_MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /**
+     * The comment as its author wrote it. The payload column is JSON, so a comment is stored as a JSON string
+     * (quoted, escaped); plain text and any other JSON are returned as stored.
+     */
+    @Nullable
+    static String commentText( @Nullable String payload ) {
+        if ( payload == null || !payload.startsWith( "\"" ) ) {
+            return payload;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode n = COMMENT_MAPPER.readTree( payload );
+            return n.isTextual() ? n.asText() : payload;
+        } catch ( java.io.IOException e ) {
+            return payload;
+        }
     }
 }

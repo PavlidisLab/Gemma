@@ -163,6 +163,8 @@ public class H5Dataset implements AutoCloseable {
         try {
             if ( getType().getFundamentalType() == H5FundamentalType.ENUM ) {
                 return getType().getMemberNames();
+            } else if ( isFixedLengthString() ) {
+                return readFixedLengthStrings( ( int ) size );
             } else {
                 String[] buf = new String[( int ) size];
                 H5Dread_VLStrings( datasetId, H5Type.STRING, HDF5Constants.H5S_ALL, HDF5Constants.H5S_ALL, HDF5Constants.H5P_DEFAULT, buf );
@@ -170,6 +172,41 @@ public class H5Dataset implements AutoCloseable {
             }
         } finally {
             close();
+        }
+    }
+
+    /**
+     * Whether this dataset holds fixed-length strings, as Cell Ranger writes them, and not variable-length ones.
+     */
+    private boolean isFixedLengthString() {
+        long typeId = H5Dget_type( datasetId );
+        try {
+            return H5Tget_class( typeId ) == HDF5Constants.H5T_STRING && !H5Tis_variable_str( typeId );
+        } finally {
+            H5Tclose( typeId );
+        }
+    }
+
+    private String[] readFixedLengthStrings( int size ) {
+        long typeId = H5Dget_type( datasetId );
+        try {
+            int length = ( int ) H5Tget_size( typeId );
+            byte[] buf = new byte[size * length];
+            H5Dread( datasetId, typeId, HDF5Constants.H5S_ALL, HDF5Constants.H5S_ALL, HDF5Constants.H5P_DEFAULT, buf );
+            String[] result = new String[size];
+            for ( int i = 0; i < size; i++ ) {
+                int end = ( i + 1 ) * length;
+                int start = i * length;
+                // null- or space-padded
+                int stop = start;
+                while ( stop < end && buf[stop] != 0 ) {
+                    stop++;
+                }
+                result[i] = new String( buf, start, stop - start, java.nio.charset.StandardCharsets.UTF_8 ).stripTrailing();
+            }
+            return result;
+        } finally {
+            H5Tclose( typeId );
         }
     }
 

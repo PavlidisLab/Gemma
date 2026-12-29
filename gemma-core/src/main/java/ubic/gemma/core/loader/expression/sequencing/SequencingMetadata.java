@@ -29,6 +29,14 @@ public class SequencingMetadata {
     @Nullable
     Long readCount;
     /**
+     * The number of uniquely mapped reads, as reported by the aligner (e.g. STAR in the MultiQC report).
+     * <p>
+     * This is the reference that {@link ubic.gemma.core.loader.expression.QuantificationGate} compares the counts to.
+     * It is {@code null} if unknown.
+     */
+    @Nullable
+    Long uniquelyMappedReads;
+    /**
      * Whether the reads are paired.
      * <p>
      * This is {@code null} if unknown.

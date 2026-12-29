@@ -26,4 +26,9 @@ public class AnnDataSingleCellDataLoaderConfig extends SingleCellDataLoaderConfi
     private Boolean transpose;
     @Nullable
     private Boolean useRawX;
+    /**
+     * @see AnnDataSingleCellDataLoader#setGeneIdColumnName(String)
+     */
+    @Nullable
+    private String geneIdColumnName;
 }

@@ -74,6 +74,14 @@ public class AnnDataSingleCellDataLoader implements SingleCellDataLoader {
     private boolean ignoreUnmatchedDesignElements = true;
 
     /**
+     * Column of the genes dataframe holding the identifiers to resolve genes with, such as Ensembl IDs, when the index
+     * holds symbols. A row where it is blank, or repeats the value of another row, is identified by its index instead.
+     * If null, the index is used.
+     */
+    @Nullable
+    private String geneIdColumnName;
+
+    /**
      * Explicitly ignore data vectors.
      */
     private boolean ignoreDataVectors = false;
@@ -786,7 +794,7 @@ public class AnnDataSingleCellDataLoader implements SingleCellDataLoader {
     @Override
     public Set<String> getGenes() throws IOException {
         try ( AnnData h5File = AnnData.open( file ); Dataframe<?> obs = getGenesDataframe( h5File, null ) ) {
-            return obs.getColumn( obs.getIndexColumn(), String.class ).uniqueValues();
+            return getUniqueGeneIdentifiers( obs );
         }
     }
 
@@ -868,7 +876,7 @@ public class AnnDataSingleCellDataLoader implements SingleCellDataLoader {
      */
     public Set<String> getGenes( QuantitationType qt ) throws IOException {
         try ( AnnData h5File = AnnData.open( file ); Dataframe<?> obs = getGenesDataframe( h5File, getLayerName( qt ) ) ) {
-            return obs.getColumn( obs.getIndexColumn(), String.class ).uniqueValues();
+            return getUniqueGeneIdentifiers( obs );
         }
     }
 
@@ -915,11 +923,11 @@ public class AnnDataSingleCellDataLoader implements SingleCellDataLoader {
         AnnData h5File = AnnData.open( file );
         try {
             // load genes
-            Dataframe.Column<?, String> genes;
+            List<String> genes;
             try ( Dataframe<?> obs = getGenesDataframe( h5File, layerName ) ) {
-                genes = obs.getColumn( obs.getIndexColumn(), String.class );
+                genes = getGeneIdentifiers( obs );
             }
-            Set<String> genesSet = genes.uniqueValues();
+            Set<String> genesSet = new LinkedHashSet<>( genes );
             if ( !statefulDesignElementMapper.containsAny( genesSet ) ) {
                 throw new IllegalArgumentException( String.format( "None of the genes are present in the elements mapping. Examples of gene identifiers: %s. You might have to transpose the dataset with the 'transpose' transformation first.",
                         genesSet.stream().limit( 10 ).collect( Collectors.joining( ", " ) ) ) );
@@ -976,7 +984,7 @@ public class AnnDataSingleCellDataLoader implements SingleCellDataLoader {
     }
 
     private Stream<SingleCellExpressionDataVector> loadVectorsFromSparseMatrix( SparseMatrix
-            matrix, Dataframe.Column<?, String> samples, Dataframe.Column<?, String> genes, QuantitationType
+            matrix, Dataframe.Column<?, String> samples, List<String> genes, QuantitationType
             qt, SingleCellDimension scd, Collection<CompositeSequence> designElements ) {
         Assert.isTrue( genes.size() == matrix.getShape()[0],
                 "The number of supplied genes does not match the number of rows in the sparse matrix." );
@@ -1191,6 +1199,57 @@ public class AnnDataSingleCellDataLoader implements SingleCellDataLoader {
             vector.setData( vectorData );
             vector.setDataIndices( vectorIndices );
         }
+    }
+
+    private Set<String> getUniqueGeneIdentifiers( Dataframe<?> genes ) {
+        return geneIdColumnName == null ? genes.getColumn( genes.getIndexColumn(), String.class ).uniqueValues()
+                : new LinkedHashSet<>( getGeneIdentifiers( genes ) );
+    }
+
+    /**
+     * The identifier of each row of the matrix.
+     */
+    private List<String> getGeneIdentifiers( Dataframe<?> genes ) {
+        Dataframe.Column<?, String> index = genes.getColumn( genes.getIndexColumn(), String.class );
+        List<String> result = new ArrayList<>( index.size() );
+        for ( int i = 0; i < index.size(); i++ ) {
+            result.add( index.get( i ) );
+        }
+        if ( geneIdColumnName == null ) {
+            return result;
+        }
+        Assert.isTrue( genes.getColumns().contains( geneIdColumnName ), String.format( "%s has no gene column named '%s'; available columns are: %s.",
+                file, geneIdColumnName, String.join( ", ", genes.getColumns() ) ) );
+        Dataframe.Column<?, String> ids = genes.getColumn( geneIdColumnName, String.class );
+        List<String> idValues = new ArrayList<>( ids.size() );
+        for ( int i = 0; i < ids.size(); i++ ) {
+            idValues.add( ids.get( i ) );
+        }
+        List<String> merged = preferGeneIds( result, idValues );
+        long fromIndex = IntStream.range( 0, merged.size() ).filter( i -> merged.get( i ).equals( result.get( i ) ) ).count();
+        log.info( String.format( "Genes are identified by the '%s' column; %d/%d rows are identified by the index, having no usable value of their own there.",
+                geneIdColumnName, fromIndex, merged.size() ) );
+        return merged;
+    }
+
+    /**
+     * The ID of each row, or its index where the ID is missing or shared with another row.
+     */
+    static List<String> preferGeneIds( List<String> index, List<String> ids ) {
+        Assert.isTrue( index.size() == ids.size(), "The index and the ID column must have the same length." );
+        Map<String, Integer> occurrences = new HashMap<>();
+        for ( String id : ids ) {
+            occurrences.merge( String.valueOf( id ).trim(), 1, Integer::sum );
+        }
+        List<String> result = new ArrayList<>( index );
+        for ( int i = 0; i < ids.size(); i++ ) {
+            String id = String.valueOf( ids.get( i ) ).trim();
+            if ( !( id.isEmpty() || id.equalsIgnoreCase( "nan" ) || id.equalsIgnoreCase( "null" ) || id.equals( "NA" )
+                    || id.equals( "None" ) || occurrences.get( id ) > 1 ) ) {
+                result.set( i, id );
+            }
+        }
+        return result;
     }
 
     private Dataframe<?> getCellsDataframe( AnnData h5File ) {

@@ -16,10 +16,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-import static ubic.gemma.core.loader.util.MatrixMarketUtils.getNonEmptyColumns;
+import static ubic.gemma.core.loader.util.MatrixMarketUtils.getColumnSums;
 import static ubic.gemma.core.loader.util.MatrixMarketUtils.readMatrixMarketFromPath;
 import static ubic.gemma.core.util.concurrent.FutureUtils.parallelMapRange;
 
@@ -192,26 +193,171 @@ public abstract class AbstractMexSingleCellDataLoaderConfigurer implements Singl
     }
 
     /**
-     * Detect if a MEX dataset is unfiltered.
+     * UMI total below which a barcode is treated as an empty droplet, the floor EmptyDrops starts from.
+     */
+    static final double EMPTY_DROPLET_UMI_FLOOR = 500;
+
+    /**
+     * Share of barcodes under {@link #EMPTY_DROPLET_UMI_FLOOR} at or above which a sample counts as unfiltered.
+     * <p>
+     * Provisional. GSE247339 (unfiltered, 41 samples) ranges from 0.44 to 0.85 (median 0.67); the other GEO MEX
+     * studies checked so far are at most 0.005. Filtered low-depth data (e.g. snRNA) has not been measured.
+     */
+    static final double UNFILTERED_UMI_SHARE_CUTOFF = 0.2;
+
+    /**
+     * A sample is only unfiltered if its lowest barcode has fewer UMIs than this. A raw matrix keeps barcodes with
+     * almost no UMIs; a cell-called one has a floor, even when its cells are shallow (filtered low-depth samples in
+     * Gemma have a minimum of 54 or more, raw ones 0 to 49 apart from two at 63 and 89).
+     */
+    static final double UNFILTERED_MINIMUM_UMI_CEILING = 50;
+
+    /**
+     * Detect if a MEX dataset is unfiltered, from its matrix alone.
      */
     protected boolean detectUnfiltered( String sampleName, Path sampleDir ) {
+        return decideUnfiltered( sampleName, sampleDir, null );
+    }
+
+    /**
+     * Decide whether a sample is unfiltered.
+     * <p>
+     * The matrix decides: the share of barcodes under {@link #EMPTY_DROPLET_UMI_FLOOR} UMIs is compared with
+     * {@link #UNFILTERED_UMI_SHARE_CUTOFF}. The description is a secondary hint, used only when the matrix cannot
+     * be read, and when the two disagree both are logged and the matrix wins. The decision, the signal that made it
+     * and the UMI share are logged for every sample so a later audit does not have to infer them.
+     *
+     * @param descriptionSaysUnfiltered what the sample's description says (true unfiltered, false filtered), or null
+     *                                  when it says neither or there is no description
+     */
+    protected final boolean decideUnfiltered( String sampleName, Path sampleDir, @Nullable Boolean descriptionSaysUnfiltered ) {
+        if ( !hasTenXBarcodes( sampleDir ) ) {
+            log.info( sampleName + ": 10x filter decision unfiltered=false signal=barcode-format, the barcodes do not look like 10x"
+                    + " (14 to 16 bases, optional -N suffix); not applying the 10x filter automatically. -mex10xFilter still forces it." );
+            return false;
+        }
         Path matrixFile = sampleDir.resolve( "matrix.mtx.gz" );
-        log.info( "Computing the number of used columns from " + matrixFile + "..." );
-        int numColumns;
-        try ( MatrixVectorReader mvr = readMatrixMarketFromPath( matrixFile ) ) {
-            MatrixInfo matrixInfo = mvr.readMatrixInfo();
-            MatrixSize size = mvr.readMatrixSize( matrixInfo );
-            numColumns = size.numColumns();
-        } catch ( IOException e ) {
-            throw new RuntimeException( "Failed to read " + matrixFile + ": " + ExceptionUtils.getRootCauseMessage( e ), e );
+        Double share = null;
+        double minimumUmi = Double.NaN;
+        if ( Files.exists( matrixFile ) ) {
+            try {
+                double[] totals = getColumnSums( matrixFile, geneExpressionRows( sampleDir ) );
+                share = shareBelowUmiFloor( totals );
+                minimumUmi = totals.length == 0 ? 0 : Arrays.stream( totals ).min().getAsDouble();
+            } catch ( IOException e ) {
+                if ( descriptionSaysUnfiltered == null ) {
+                    throw new RuntimeException( "Failed to read " + matrixFile + ": " + ExceptionUtils.getRootCauseMessage( e ), e );
+                }
+                log.warn( sampleName + ": failed to read " + matrixFile + ", will rely on the description: " + ExceptionUtils.getRootCauseMessage( e ) );
+            }
+        } else if ( descriptionSaysUnfiltered == null ) {
+            throw new RuntimeException( "Failed to read " + matrixFile + ": no such file." );
         }
-        int[] nonEmptyCellIndices;
-        try {
-            nonEmptyCellIndices = getNonEmptyColumns( matrixFile );
-        } catch ( IOException e ) {
-            throw new RuntimeException( "Failed to read " + matrixFile + ": " + ExceptionUtils.getRootCauseMessage( e ), e );
+        if ( share == null ) {
+            log.info( sampleName + ": 10x filter decision unfiltered=" + descriptionSaysUnfiltered + " signal=description umiShareBelow" + ( int ) EMPTY_DROPLET_UMI_FLOOR + "=unavailable" );
+            return descriptionSaysUnfiltered;
         }
-        return nonEmptyCellIndices.length < numColumns;
+        boolean unfiltered = share >= UNFILTERED_UMI_SHARE_CUTOFF && minimumUmi < UNFILTERED_MINIMUM_UMI_CEILING;
+        if ( descriptionSaysUnfiltered != null && descriptionSaysUnfiltered != unfiltered ) {
+            log.warn( String.format( "%s: the description says %s but %.1f%% of barcodes have under %d UMIs; following the matrix.",
+                    sampleName, descriptionSaysUnfiltered ? "unfiltered" : "filtered", share * 100, ( int ) EMPTY_DROPLET_UMI_FLOOR ) );
+        }
+        log.info( String.format( "%s: 10x filter decision unfiltered=%s signal=umi-distribution description=%s umiShareBelow%d=%.4f cutoff=%.2f minimumUmi=%.0f ceiling=%.0f",
+                sampleName, unfiltered, descriptionSaysUnfiltered == null ? "silent" : descriptionSaysUnfiltered ? "unfiltered" : "filtered",
+                ( int ) EMPTY_DROPLET_UMI_FLOOR, share, UNFILTERED_UMI_SHARE_CUTOFF, minimumUmi, UNFILTERED_MINIMUM_UMI_CEILING ) );
+        return unfiltered;
+    }
+
+    /**
+     * A barcode as 10x writes it: 14 (v1) or 16 bases with an optional gem-group suffix, possibly after a sample
+     * prefix separated by a non-base character.
+     */
+    private static final java.util.regex.Pattern TENX_BARCODE = java.util.regex.Pattern.compile( "(?:^|[^ACGTN])[ACGTN]{14,16}(?:-\\d+)?$" );
+
+    /**
+     * Whether the first barcodes of a sample look like 10x barcodes. When there is no barcodes file to read, this is
+     * true: the sample is then judged as it was before this check.
+     */
+    static boolean hasTenXBarcodes( Path sampleDir ) {
+        Path file = sampleDir.resolve( "barcodes.tsv.gz" );
+        if ( !Files.exists( file ) ) {
+            file = sampleDir.resolve( "barcodes.tsv" );
+        }
+        if ( !Files.exists( file ) ) {
+            return true;
+        }
+        try ( java.io.BufferedReader reader = new java.io.BufferedReader( new java.io.InputStreamReader(
+                file.toString().endsWith( ".gz" ) ? new java.util.zip.GZIPInputStream( Files.newInputStream( file ) ) : Files.newInputStream( file ),
+                java.nio.charset.StandardCharsets.UTF_8 ) ) ) {
+            int seen = 0;
+            String line;
+            while ( seen < 1000 && ( line = reader.readLine() ) != null ) {
+                String barcode = line.split( "\\t", 2 )[0].trim().toUpperCase();
+                if ( barcode.isEmpty() ) {
+                    continue;
+                }
+                if ( !TENX_BARCODE.matcher( barcode ).find() ) {
+                    return false;
+                }
+                seen++;
+            }
+            return true;
+        } catch ( IOException e ) {
+            return true;
+        }
+    }
+
+    /**
+     * Rows of the matrix that count towards a barcode's UMI total: those whose features file names the type
+     * "Gene Expression", or all rows when there is no type column (version 2 files) or the file cannot be read.
+     * Guide, antibody, TCR and other feature-barcode rows are left out.
+     */
+    static java.util.function.IntPredicate geneExpressionRows( Path sampleDir ) {
+        Path file = sampleDir.resolve( "features.tsv.gz" );
+        if ( !Files.exists( file ) ) {
+            file = sampleDir.resolve( "features.tsv" );
+        }
+        if ( !Files.exists( file ) ) {
+            return row -> true;
+        }
+        java.util.BitSet excluded = new java.util.BitSet();
+        try ( java.io.BufferedReader reader = new java.io.BufferedReader( new java.io.InputStreamReader(
+                file.toString().endsWith( ".gz" ) ? new java.util.zip.GZIPInputStream( Files.newInputStream( file ) ) : Files.newInputStream( file ),
+                java.nio.charset.StandardCharsets.UTF_8 ) ) ) {
+            String line;
+            int row = 0;
+            while ( ( line = reader.readLine() ) != null ) {
+                String[] f = line.split( "\\t" );
+                if ( f.length >= 3 && !f[2].trim().isEmpty() && !f[2].trim().equalsIgnoreCase( "Gene Expression" ) ) {
+                    excluded.set( row );
+                }
+                row++;
+            }
+        } catch ( IOException e ) {
+            return row -> true;
+        }
+        return row -> !excluded.get( row );
+    }
+
+    /**
+     * Share of the matrix's barcodes (columns) whose UMI total is under {@link #EMPTY_DROPLET_UMI_FLOOR}, counting
+     * barcodes with no entries.
+     */
+    static double fractionOfBarcodesBelowUmiFloor( Path matrixFile ) throws IOException {
+        return shareBelowUmiFloor( getColumnSums( matrixFile, geneExpressionRows( matrixFile.getParent() ) ) );
+    }
+
+    private static double shareBelowUmiFloor( double[] totals ) {
+        if ( totals.length == 0 ) {
+            return 0;
+        }
+        int below = 0;
+        for ( double t : totals ) {
+            if ( t < EMPTY_DROPLET_UMI_FLOOR ) {
+                below++;
+            }
+        }
+        return ( double ) below / totals.length;
     }
 
     /**
