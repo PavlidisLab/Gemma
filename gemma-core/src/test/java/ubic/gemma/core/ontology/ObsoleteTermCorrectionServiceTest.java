@@ -2,7 +2,10 @@ package ubic.gemma.core.ontology;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import ubic.gemma.model.common.description.Characteristic;
+import ubic.gemma.model.expression.experiment.ExpressionExperiment;
 import ubic.gemma.model.expression.experiment.Statement;
 import ubic.gemma.persistence.service.common.auditAndSecurity.AuditTrailService;
 import ubic.gemma.persistence.service.common.description.CharacteristicReadService;
@@ -35,6 +38,7 @@ public class ObsoleteTermCorrectionServiceTest {
     private TableMaintenanceUtil tableMaintenanceUtil;
     private AuditTrailService auditTrailService;
     private ExpressionExperimentService expressionExperimentService;
+    private ObsoleteTermCorrectionSliceService sliceService;
 
     @BeforeEach
     public void setUp() {
@@ -46,9 +50,13 @@ public class ObsoleteTermCorrectionServiceTest {
         expressionExperimentService = mock( ExpressionExperimentService.class );
         setField( service, "ontologyService", ontologyService );
         setField( service, "characteristicReadService", characteristicReadService );
-        setField( service, "tableMaintenanceUtil", tableMaintenanceUtil );
-        setField( service, "auditTrailService", auditTrailService );
-        setField( service, "expressionExperimentService", expressionExperimentService );
+        ObsoleteTermCorrectionSliceServiceImpl slices = new ObsoleteTermCorrectionSliceServiceImpl();
+        setField( slices, "characteristicReadService", characteristicReadService );
+        setField( slices, "tableMaintenanceUtil", tableMaintenanceUtil );
+        setField( slices, "auditTrailService", auditTrailService );
+        setField( slices, "expressionExperimentService", expressionExperimentService );
+        sliceService = spy( slices );
+        setField( service, "sliceService", sliceService );
     }
 
     private ObsoleteTermUsage usage( String uri, boolean autoCorrectable ) {
@@ -64,6 +72,16 @@ public class ObsoleteTermCorrectionServiceTest {
             u.setBlockedReason( "a curator has to choose" );
         }
         return u;
+    }
+
+    /** The rows holding {@code uri}, found by the query and then reloaded by id inside the slice. */
+    private void given( String uri, Characteristic... rows ) {
+        long id = 1;
+        for ( Characteristic c : rows ) {
+            c.setId( id++ );
+        }
+        when( characteristicReadService.findByUriInAnySlot( uri ) ).thenReturn( Arrays.asList( rows ) );
+        when( characteristicReadService.load( anyCollection() ) ).thenReturn( Arrays.asList( rows ) );
     }
 
     @Test
@@ -141,7 +159,7 @@ public class ObsoleteTermCorrectionServiceTest {
 
         when( ontologyService.findObsoleteTermsInUse( anyLong(), any() ) )
                 .thenReturn( Collections.singletonList( usage( OBSOLETE, true ) ) );
-        when( characteristicReadService.findByUriInAnySlot( OBSOLETE ) ).thenReturn( Arrays.asList( s, cat ) );
+        given( OBSOLETE, s, cat );
         when( characteristicReadService.findExperimentIdsByUriInAnySlot( OBSOLETE ) )
                 .thenReturn( Collections.emptyList() );
 
@@ -165,7 +183,7 @@ public class ObsoleteTermCorrectionServiceTest {
         c.setValueUri( OBSOLETE );
         when( ontologyService.findObsoleteTermsInUse( anyLong(), any() ) )
                 .thenReturn( Collections.singletonList( usage( OBSOLETE, true ) ) );
-        when( characteristicReadService.findByUriInAnySlot( OBSOLETE ) ).thenReturn( Collections.singletonList( c ) );
+        given( OBSOLETE, c );
         when( characteristicReadService.findExperimentIdsByUriInAnySlot( OBSOLETE ) ).thenReturn( Collections.emptyList() );
 
         service.apply( Collections.emptyList(), false, 5, TimeUnit.SECONDS );
@@ -185,7 +203,7 @@ public class ObsoleteTermCorrectionServiceTest {
         c.setSupportingEvidence( "{\"curatorNote\":\"checked against the paper\"}" );
         when( ontologyService.findObsoleteTermsInUse( anyLong(), any() ) )
                 .thenReturn( Collections.singletonList( usage( OBSOLETE, true ) ) );
-        when( characteristicReadService.findByUriInAnySlot( OBSOLETE ) ).thenReturn( Collections.singletonList( c ) );
+        given( OBSOLETE, c );
         when( characteristicReadService.findExperimentIdsByUriInAnySlot( OBSOLETE ) ).thenReturn( Collections.emptyList() );
 
         service.apply( Collections.emptyList(), false, 5, TimeUnit.SECONDS );
@@ -202,12 +220,52 @@ public class ObsoleteTermCorrectionServiceTest {
         c.setSupportingEvidence( "not json at all" );
         when( ontologyService.findObsoleteTermsInUse( anyLong(), any() ) )
                 .thenReturn( Collections.singletonList( usage( OBSOLETE, true ) ) );
-        when( characteristicReadService.findByUriInAnySlot( OBSOLETE ) ).thenReturn( Collections.singletonList( c ) );
+        given( OBSOLETE, c );
         when( characteristicReadService.findExperimentIdsByUriInAnySlot( OBSOLETE ) ).thenReturn( Collections.emptyList() );
 
         service.apply( Collections.emptyList(), false, 5, TimeUnit.SECONDS );
 
         assertTrue( c.getSupportingEvidence().contains( "not json at all" ),
                 "content we cannot parse still belongs to someone: " + c.getSupportingEvidence() );
+    }
+
+    @Test
+    public void testRewriteIsCommittedInBatches() throws TimeoutException {
+        Characteristic[] rows = new Characteristic[ObsoleteTermCorrectionServiceImpl.REWRITE_BATCH_SIZE + 1];
+        for ( int i = 0; i < rows.length; i++ ) {
+            rows[i] = Characteristic.Factory.newInstance();
+            rows[i].setValueUri( OBSOLETE );
+        }
+        given( OBSOLETE, rows );
+        when( characteristicReadService.load( anyCollection() ) ).thenReturn( Collections.emptyList() );
+        when( ontologyService.findObsoleteTermsInUse( anyLong(), any() ) )
+                .thenReturn( Collections.singletonList( usage( OBSOLETE, true ) ) );
+
+        service.apply( Collections.emptyList(), false, 5, TimeUnit.SECONDS );
+
+        verify( sliceService, times( 2 ) ).rewrite( anyCollection(), any() );
+    }
+
+    @Test
+    public void testOneFailedExperimentDoesNotStopTheRest() throws TimeoutException {
+        when( ontologyService.findObsoleteTermsInUse( anyLong(), any() ) ).thenReturn( Collections.emptyList() );
+        when( characteristicReadService.findExperimentIdsByUriInAnySlot( OBSOLETE ) )
+                .thenReturn( Arrays.asList( 1L, 2L ) );
+        when( expressionExperimentService.load( 1L ) ).thenThrow( new IllegalStateException( "boom" ) );
+        when( expressionExperimentService.load( 2L ) ).thenReturn( new ExpressionExperiment() );
+
+        // nothing holds the URI and it is no longer reported: an interrupted run that only needs its rebuild
+        ObsoleteTermCorrectionResult r = service.apply( Collections.singletonList( OBSOLETE ), false, 5, TimeUnit.SECONDS );
+
+        assertEquals( 1, r.getResync().getExperimentsResynced() );
+        assertEquals( 1, r.getResync().getResyncFailures().size() );
+    }
+
+    @Test
+    public void testNoTransactionSpansTheRun() throws NoSuchMethodException {
+        Transactional tx = ObsoleteTermCorrectionServiceImpl.class
+                .getMethod( "apply", Collection.class, boolean.class, long.class, TimeUnit.class )
+                .getAnnotation( Transactional.class );
+        assertEquals( Propagation.NEVER, tx.propagation() );
     }
 }

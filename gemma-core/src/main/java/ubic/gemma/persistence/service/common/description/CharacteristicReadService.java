@@ -193,4 +193,9 @@ public interface CharacteristicReadService {
     Collection<Statement> findByObject( String value );
 
     Collection<Statement> findByObjectUri( String uri );
+
+    /**
+     * @see CharacteristicDao#load(Collection)
+     */
+    Collection<Characteristic> load( Collection<Long> ids );
 }
