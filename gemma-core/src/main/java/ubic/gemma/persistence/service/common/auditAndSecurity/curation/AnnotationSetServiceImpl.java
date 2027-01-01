@@ -75,11 +75,16 @@ public class AnnotationSetServiceImpl implements AnnotationSetService {
      * {@code AnnotationSetEvent} on top would be one more event for a commit that emits too many already, saying
      * nothing the design/tag events did not. The row records who applied the curation; the events record what was
      * applied.
+     * <p>
+     * A {@code qc} set is quiet too. Any audit event moves {@code lastUpdated}, which is the curation commit's
+     * concurrency token, so one check loaded over the corpus would mark every dataset as edited and reject
+     * every open curator draft. Measuring a dataset does not change it; the row is the record.
      */
     private static final String ATTACH_AUDIT_WHEN =
             "#result != null and #result.created"
                     + " and #result.annotationSet.role.name() != 'SNAPSHOT'"
-                    + " and #result.annotationSet.role.name() != 'COMMIT'";
+                    + " and #result.annotationSet.role.name() != 'COMMIT'"
+                    + " and #result.annotationSet.kind?.name() != 'QC'";
 
     /**
      * Audit note for a newly-attached set, shared by both {@code attach} overloads.
@@ -165,7 +170,7 @@ public class AnnotationSetServiceImpl implements AnnotationSetService {
         applyPayload( a, payloadJson );
         // A proposal starts un-ruled. Every other role is not a thing that gets reviewed, and its
         // status stays null -- see AnnotationSet#getStatus for why those two readings are distinct.
-        if ( role == AnnotationSetRole.PROPOSAL ) {
+        if ( role == AnnotationSetRole.PROPOSAL && kind != AgentCurationKind.QC ) {
             a.setStatus( INITIAL_PROPOSAL_STATUS );
         }
         a.setParent( parent );

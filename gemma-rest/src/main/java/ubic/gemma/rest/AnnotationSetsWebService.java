@@ -360,8 +360,9 @@ public class AnnotationSetsWebService {
             @QueryParam("source") @Nullable String source,
             @Parameter(description = "Filter by createdBy (username or agent run identifier).")
             @QueryParam("createdBy") @Nullable String createdBy,
-            @Parameter(description = "Filter by kind: `proposal`, `audit`, or `all` (default). 🛑 NOT the same "
-                    + "axis as `role` — see the endpoint description.")
+            @Parameter(description = "Filter by kind: `proposal`, `audit`, `evaluation`, `qc`, or `all` (default). `all` leaves out "
+                    + "`qc`, which is listed only when asked for by name. 🛑 NOT the same axis as `role` — see the "
+                    + "endpoint description.")
             @QueryParam("kind") @Nullable String kind,
             @Parameter(description = "Filter by review status, e.g. `pending`, `needs_changes`, `accepted`, "
                     + "`rejected`. Matched literally; any value the field can hold can be filtered on.")
@@ -1479,7 +1480,7 @@ public class AnnotationSetsWebService {
             return AgentCurationKind.fromDbValue( kind.trim() );
         } catch ( IllegalArgumentException e ) {
             throw new BadRequestException( "Unknown kind: " + kind
-                    + " (expected 'proposal' or 'audit')" );
+                    + " (expected 'proposal', 'audit', 'evaluation' or 'qc')" );
         }
     }
 

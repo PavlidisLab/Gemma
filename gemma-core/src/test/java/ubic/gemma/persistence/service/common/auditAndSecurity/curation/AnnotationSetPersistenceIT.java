@@ -34,6 +34,7 @@ import ubic.gemma.model.common.auditAndSecurity.curation.AnnotationSetSummaryVal
 import ubic.gemma.model.expression.experiment.AgentCurationKind;
 import ubic.gemma.model.expression.experiment.PreboardedExperiment;
 import ubic.gemma.model.expression.experiment.WorkflowState;
+import ubic.gemma.persistence.service.common.auditAndSecurity.AuditEventService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.Arrays;
@@ -100,6 +101,9 @@ public class AnnotationSetPersistenceIT extends BaseIntegrationTest5 {
 
     @Autowired
     private SessionFactory sessionFactory;
+
+    @Autowired
+    private AuditEventService auditEventService;
 
     private PreboardedExperiment preboarded;
 
@@ -503,6 +507,30 @@ public class AnnotationSetPersistenceIT extends BaseIntegrationTest5 {
                 createdBy, null, "pending", invIds ) );
         assertEquals( 0, annotationSetService.countSummaries( AnnotationSetRole.PROPOSAL, null,
                 createdBy, null, "accepted", invIds ) );
+    }
+
+    @Test
+    @DisplayName("A qc set has no review status and is listed corpus-wide only when asked for by name")
+    public void qcSets_areNotReviewedAndNotListedByDefault() {
+        int eventsBefore = auditEventService.getEvents( preboarded ).size();
+        AnnotationSet qc = annotationSetService.attach( preboarded, AnnotationSetRole.PROPOSAL,
+                AnnotationSetSource.AGENT, AgentCurationKind.QC, "sex_marker/" + UUID.randomUUID(), "agent-1",
+                null, null, null, "{\"check\":\"sex_marker\"}", null ).getAnnotationSet();
+        assertEquals( eventsBefore, auditEventService.getEvents( preboarded ).size(), "a qc load writes no audit event" );
+        AnnotationSet proposal = annotationSetService.attach( preboarded, AnnotationSetRole.PROPOSAL,
+                AnnotationSetSource.AGENT, AgentCurationKind.PROPOSAL, "run-" + UUID.randomUUID(), "agent-1",
+                null, null, null, "{}", null ).getAnnotationSet();
+        // the control: the same call for a proposal does write one
+        assertEquals( eventsBefore + 1, auditEventService.getEvents( preboarded ).size() );
+        flushAndClear();
+        assertNull( annotationSetDao.load( qc.getId() ).getStatus() );
+
+        List<Long> ids = Collections.singletonList( preboarded.getId() );
+        List<Long> listed = annotationSetDao.listSummaries( null, null, null, null, null, ids, 0, 10, null, true )
+                .stream().map( AnnotationSetSummaryValueObject::getId ).collect( Collectors.toList() );
+        assertEquals( Collections.singletonList( proposal.getId() ), listed );
+        assertEquals( 1L, annotationSetDao.countSummaries( null, null, null, null, null, ids ) );
+        assertEquals( 1L, annotationSetDao.countSummaries( null, null, null, AgentCurationKind.QC, null, ids ) );
     }
 
     @Test
