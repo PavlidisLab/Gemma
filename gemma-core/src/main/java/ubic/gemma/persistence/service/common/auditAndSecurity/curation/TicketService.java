@@ -348,4 +348,19 @@ public interface TicketService extends BaseService<Ticket> {
      */
     List<TicketProgressValueObject> getProgress( String titlePrefix, boolean openOnly, @Nullable String commentPrefix,
             int limit );
+
+    /**
+     * Make a target's {@code troubled} and {@code needsAttention} flags agree with its open tickets.
+     * {@code troubled} is an open {@link TicketType#QUALITY_REVIEW} ticket; {@code needsAttention} is an open
+     * {@code QUALITY_REVIEW}, {@link TicketType#GENERIC} or {@link TicketType#BATCH_INFO_NEEDED} one. Every
+     * ticket change made through this service calls it. Does nothing for other ticket types, for targets
+     * that carry no curation details, or for targets that do not exist.
+     *
+     * @param type                 the type of ticket that changed
+     * @param clearRaisedByFailure also clear a {@code needsAttention} raised by a failed analysis; for a
+     *                             curator who asks for the flag to be cleared
+     * @param note                 recorded on the audit event
+     */
+    void syncCurationFlags( TicketTargetType targetType, Long targetId, TicketType type,
+            boolean clearRaisedByFailure, @Nullable String note );
 }

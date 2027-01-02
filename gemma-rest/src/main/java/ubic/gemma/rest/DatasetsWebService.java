@@ -3646,17 +3646,19 @@ public class DatasetsWebService {
             throw new BadRequestException( "A request body is required." );
         }
         ExpressionExperiment ee = datasetArgService.getEntity( datasetArg );
-        CurationDetails cd = ee.getCurationDetails();
-        if ( body.getTroubled() != null && body.getTroubled() != cd.getTroubled() ) {
+        // applied whatever the flag reads now: an open ticket and its flag can disagree
+        if ( body.getTroubled() != null ) {
             applyFlagViaTickets( ee, body.getTroubled(), TicketType.QUALITY_REVIEW,
                     Collections.singleton( TicketType.QUALITY_REVIEW ),
                     body.getNote(), "Dataset flagged as troubled" );
         }
-        if ( body.getNeedsAttention() != null && body.getNeedsAttention() != cd.getNeedsAttention() ) {
+        if ( body.getNeedsAttention() != null ) {
             applyFlagViaTickets( ee, body.getNeedsAttention(), TicketType.GENERIC,
                     EnumSet.of( TicketType.GENERIC, TicketType.BATCH_INFO_NEEDED ),
                     body.getNote(), "Dataset needs attention" );
         }
+        // the ticket layer wrote the flags to its own instance; a stale one would merge them back below
+        ee = datasetArgService.getEntity( datasetArg );
         if ( body.getCurationNote() != null ) {
             // Curation notes do not yet map onto ticket comments — keep the legacy event path
             // until the note-to-comment migration lands (see CURATION_DETAILS_RETIREMENT.md).
@@ -6997,6 +6999,8 @@ public class DatasetsWebService {
             List<Ticket> existing = ticketService.findOpenForTarget( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId() );
             for ( Ticket t : existing ) {
                 if ( t.getType() == openType ) {
+                    ticketService.syncCurationFlags( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId(), openType,
+                            false, note );
                     return;
                 }
             }
@@ -7011,6 +7015,8 @@ public class DatasetsWebService {
                     ticketService.transition( t, TicketState.RESOLVED, actor, note );
                 }
             }
+            ticketService.syncCurationFlags( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId(), openType,
+                    true, note );
         }
     }
 

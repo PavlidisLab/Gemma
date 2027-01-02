@@ -2890,11 +2890,14 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
 
     @Test
     @WithMockUser(authorities = "GROUP_ADMIN")
-    public void testUpdateDatasetCurationDetailsSkipsNoOpTroubled() {
-        ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails cd =
-                new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails();
-        cd.setTroubled( true );
-        ee.setCurationDetails( cd );
+    public void testUpdateDatasetCurationDetailsTroubledWithOpenTicketOnlySyncsTheFlag() {
+        ee.setId( 1L );
+        ee.setCurationDetails( new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails() );
+        ubic.gemma.model.common.auditAndSecurity.curation.Ticket open = mock( ubic.gemma.model.common.auditAndSecurity.curation.Ticket.class );
+        when( open.getType() ).thenReturn( ubic.gemma.model.common.auditAndSecurity.curation.TicketType.QUALITY_REVIEW );
+        when( ticketService.findOpenForTarget(
+                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L ) )
+                .thenReturn( Collections.singletonList( open ) );
 
         DatasetsWebService.CurationDetailsUpdateRequest body = new DatasetsWebService.CurationDetailsUpdateRequest();
         body.setTroubled( true );
@@ -2902,7 +2905,10 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
         assertThat( target( "/datasets/1/curationDetails" ).request().put( jakarta.ws.rs.client.Entity.json( body ) ) )
                 .hasStatus( Response.Status.OK );
 
-        verify( auditTrailService, never() ).addUpdateEvent( any(), any( Class.class ), any() );
+        verify( ticketService ).syncCurationFlags(
+                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L,
+                ubic.gemma.model.common.auditAndSecurity.curation.TicketType.QUALITY_REVIEW, false, null );
+        verify( ticketService, never() ).openTicket( any(), any(), any(), anyCollection() );
     }
 
     @Test
