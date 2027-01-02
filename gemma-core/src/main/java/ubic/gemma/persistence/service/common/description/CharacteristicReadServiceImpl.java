@@ -276,4 +276,10 @@ public class CharacteristicReadServiceImpl implements CharacteristicReadService 
     public Collection<Statement> findByObjectUri( String uri ) {
         return this.statementDao.findByObjectUri( uri );
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Collection<Characteristic> load( Collection<Long> ids ) {
+        return this.characteristicDao.load( ids );
+    }
 }

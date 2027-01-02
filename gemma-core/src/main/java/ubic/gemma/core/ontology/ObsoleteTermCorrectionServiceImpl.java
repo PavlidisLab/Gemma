@@ -18,20 +18,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ubic.gemma.model.common.auditAndSecurity.eventType.AutomatedAnnotationEvent;
 import ubic.gemma.model.common.description.Characteristic;
-import ubic.gemma.model.expression.experiment.ExpressionExperiment;
 import ubic.gemma.model.expression.experiment.Statement;
-import ubic.gemma.persistence.service.common.auditAndSecurity.AuditTrailService;
 import ubic.gemma.persistence.service.common.description.CharacteristicReadService;
-import ubic.gemma.persistence.service.expression.experiment.ExpressionExperimentService;
-import ubic.gemma.persistence.service.maintenance.TableMaintenanceUtil;
 
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
 /**
  * @see ObsoleteTermCorrectionService
@@ -51,14 +48,13 @@ public class ObsoleteTermCorrectionServiceImpl implements ObsoleteTermCorrection
     @Autowired
     private CharacteristicReadService characteristicReadService;
     @Autowired
-    private ExpressionExperimentService expressionExperimentService;
-    @Autowired
-    private TableMaintenanceUtil tableMaintenanceUtil;
-    @Autowired
-    private AuditTrailService auditTrailService;
+    private ObsoleteTermCorrectionSliceService sliceService;
+
+    /** Characteristics rewritten per transaction. */
+    static final int REWRITE_BATCH_SIZE = 500;
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public ObsoleteTermCorrectionResult apply( Collection<String> uris, boolean dryRun, long timeout, TimeUnit timeUnit )
             throws TimeoutException {
         ObsoleteTermCorrectionResult result = new ObsoleteTermCorrectionResult();
@@ -86,6 +82,15 @@ public class ObsoleteTermCorrectionServiceImpl implements ObsoleteTermCorrection
                 continue;
             }
             result.getTerms().add( correctOne( usage, dryRun, allAffectedExperiments ) );
+        }
+
+        // A run that stopped after the rewrite leaves the old URI only in EE2C, and the term is no longer reported as
+        // in use. Naming it again finishes the rebuild.
+        Set<String> reported = report.stream().map( ObsoleteTermUsage::getUri ).collect( Collectors.toSet() );
+        for ( String uri : requested ) {
+            if ( !reported.contains( uri ) && characteristicReadService.findByUriInAnySlot( uri ).isEmpty() ) {
+                allAffectedExperiments.addAll( characteristicReadService.findExperimentIdsByUriInAnySlot( uri ) );
+            }
         }
 
         result.setExperimentsAffected( allAffectedExperiments.size() );
@@ -116,35 +121,48 @@ public class ObsoleteTermCorrectionServiceImpl implements ObsoleteTermCorrection
         allAffectedExperiments.addAll( eeIds );
 
         String provenance = provenanceFor( usage );
-        for ( Characteristic c : characteristicReadService.findByUriInAnySlot( usage.getUri() ) ) {
-            boolean touched = false;
-            if ( usage.getUri().equals( c.getCategoryUri() ) ) {
-                if ( !dryRun ) {
-                    c.setCategoryUri( usage.getReplacedByUri() );
-                    c.setCategory( usage.getReplacedByLabel() );
-                }
-                tc.setInCategory( tc.getInCategory() + 1 );
-                touched = true;
-            }
-            if ( usage.getUri().equals( c.getValueUri() ) ) {
-                if ( !dryRun ) {
-                    c.setValueUri( usage.getReplacedByUri() );
-                    c.setValue( usage.getReplacedByLabel() );
-                }
-                tc.setInValue( tc.getInValue() + 1 );
-                touched = true;
-            }
-            if ( c instanceof Statement ) {
-                touched |= correctStatementSlots( ( Statement ) c, usage, dryRun, tc );
-            }
-            if ( touched ) {
-                if ( !dryRun ) {
-                    c.setSupportingEvidence( mergeProvenance( c.getSupportingEvidence(), provenance ) );
-                }
-                tc.setCharacteristicsRewritten( tc.getCharacteristicsRewritten() + 1 );
+        Collection<Characteristic> characteristics = characteristicReadService.findByUriInAnySlot( usage.getUri() );
+        if ( dryRun ) {
+            characteristics.forEach( c -> correct( c, usage, true, provenance, tc ) );
+        } else {
+            List<Long> ids = characteristics.stream().map( Characteristic::getId ).sorted().collect( Collectors.toList() );
+            for ( int i = 0; i < ids.size(); i += REWRITE_BATCH_SIZE ) {
+                int end = Math.min( i + REWRITE_BATCH_SIZE, ids.size() );
+                sliceService.rewrite( ids.subList( i, end ), c -> correct( c, usage, false, provenance, tc ) );
+                log.info( "Obsolete-term correction: rewrote {}/{} characteristics using {}.", end, ids.size(), usage.getUri() );
             }
         }
         return tc;
+    }
+
+    private void correct( Characteristic c, ObsoleteTermUsage usage, boolean dryRun, String provenance,
+            ObsoleteTermCorrectionResult.TermCorrection tc ) {
+        boolean touched = false;
+        if ( usage.getUri().equals( c.getCategoryUri() ) ) {
+            if ( !dryRun ) {
+                c.setCategoryUri( usage.getReplacedByUri() );
+                c.setCategory( usage.getReplacedByLabel() );
+            }
+            tc.setInCategory( tc.getInCategory() + 1 );
+            touched = true;
+        }
+        if ( usage.getUri().equals( c.getValueUri() ) ) {
+            if ( !dryRun ) {
+                c.setValueUri( usage.getReplacedByUri() );
+                c.setValue( usage.getReplacedByLabel() );
+            }
+            tc.setInValue( tc.getInValue() + 1 );
+            touched = true;
+        }
+        if ( c instanceof Statement ) {
+            touched |= correctStatementSlots( ( Statement ) c, usage, dryRun, tc );
+        }
+        if ( touched ) {
+            if ( !dryRun ) {
+                c.setSupportingEvidence( mergeProvenance( c.getSupportingEvidence(), provenance ) );
+            }
+            tc.setCharacteristicsRewritten( tc.getCharacteristicsRewritten() + 1 );
+        }
     }
 
     /**
@@ -247,35 +265,22 @@ public class ObsoleteTermCorrectionServiceImpl implements ObsoleteTermCorrection
     }
 
     /**
-     * Rebuild the denormalizations for the experiments we touched. ANNOTATION_RELATION is derived from the curated
-     * statements EE2C carries, so it must run after EE2C rather than beside it.
+     * Rebuild the denormalizations for the experiments we touched, one transaction per experiment.
      * <p>
      * A failure here leaves the rewrite standing and is reported rather than thrown: the annotations are already
      * correct, and EE2C is rebuilt nightly, so the worst case is a stale denormalization until then.
      */
     private ObsoleteTermCorrectionResult.Resync resync( Set<Long> experimentIds ) {
         ObsoleteTermCorrectionResult.Resync r = new ObsoleteTermCorrectionResult.Resync();
+        int done = 0;
         for ( Long id : experimentIds ) {
             try {
-                ExpressionExperiment ee = expressionExperimentService.load( id );
-                if ( ee == null ) {
-                    r.getResyncFailures().add( id + ": no such experiment" );
-                    continue;
-                }
-                r.setEe2cRowsWritten( r.getEe2cRowsWritten()
-                        + tableMaintenanceUtil.updateExpressionExperiment2CharacteristicEntries( ee, null ) );
-                r.setAnnotationRelationRowsWritten( r.getAnnotationRelationRowsWritten()
-                        + tableMaintenanceUtil.updateAnnotationRelationEntries( ee ) );
-                // One event per experiment, not per characteristic: any audit event bumps
-                // curationDetails.lastUpdated (which 409s in-flight drafts), and AutomatedAnnotationEvent is a type
-                // Gemma 1.32.7 can load, so this does not break the 1.0 side of the shared production database.
-                auditTrailService.addUpdateEvent( ee, AutomatedAnnotationEvent.class,
-                        "Obsolete ontology terms corrected to the successors their ontologies assert." );
-                r.setExperimentsResynced( r.getExperimentsResynced() + 1 );
+                sliceService.resync( id, r );
             } catch ( Exception e ) {
                 log.warn( "Resync failed for experiment {}; the annotation rewrite stands.", id, e );
                 r.getResyncFailures().add( id + ": " + e.getClass().getSimpleName() + ": " + e.getMessage() );
             }
+            log.info( "Obsolete-term correction: rebuilt {}/{} experiments.", ++done, experimentIds.size() );
         }
         return r;
     }

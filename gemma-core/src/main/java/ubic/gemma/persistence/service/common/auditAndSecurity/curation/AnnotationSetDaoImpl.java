@@ -61,6 +61,10 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
     }
 
     @Nullable
+    /** With no kind asked for, every kind but {@link AgentCurationKind#QC}. */
+    private static final String KIND_PREDICATE =
+            " and ( ( :kind is null and ( a.kind is null or a.kind <> :unlistedKind ) ) or a.kind = :kind )";
+
     @Override
     public AnnotationSet findByInvestigationAndRoleAndRunId( Investigation investigation,
             AnnotationSetRole role, String runId ) {
@@ -158,7 +162,7 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
                 // kind and role are INDEPENDENT: role=proposal is 75% audit output on gemma2 today
                 // (cab, 2026-09-04 -- 6 of 8 rows), so an inbox that filters role alone lists another
                 // programme's findings as proposals. This is the filter that separates them.
-                .append( " and ( :kind is null or a.kind = :kind )" )
+                .append( KIND_PREDICATE )
                 .append( " and ( :status is null or a.status = :status )" );
         if ( restrictByInv ) {
             hql.append( " and a.investigation.id in (:invIds)" );
@@ -184,6 +188,7 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
                 .setParameter( "source", sourceFilter )
                 .setParameter( "createdBy", createdByFilter )
                 .setParameter( "kind", kindFilter )
+                .setParameter( "unlistedKind", AgentCurationKind.QC )
                 .setParameter( "status", statusFilter )
                 .setFirstResult( Math.max( 0, offset ) )
                 .setMaxResults( Math.max( 1, limit ) );
@@ -207,7 +212,7 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
                 .append( " and ( :createdBy is null or a.createdBy = :createdBy )" )
                 // Same two predicates as listSummaries, and they have to be here too: a count that
                 // ignores a filter the page applies reports a total the caller cannot page to.
-                .append( " and ( :kind is null or a.kind = :kind )" )
+                .append( KIND_PREDICATE )
                 .append( " and ( :status is null or a.status = :status )" );
         if ( restrictByInv ) {
             hql.append( " and a.investigation.id in (:invIds)" );
@@ -218,6 +223,7 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
                 .setParameter( "source", sourceFilter )
                 .setParameter( "createdBy", createdByFilter )
                 .setParameter( "kind", kindFilter )
+                .setParameter( "unlistedKind", AgentCurationKind.QC )
                 .setParameter( "status", statusFilter );
         if ( restrictByInv ) {
             q.setParameterList( "invIds", investigationIds );

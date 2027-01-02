@@ -44,7 +44,15 @@ public enum AgentCurationKind {
      * per-finding dispositions, which is why the two cannot share one value
      * without the review panel having to guess which it is holding.</p>
      */
-    EVALUATION;
+    EVALUATION,
+
+    /**
+     * Quality-control measures of a dataset and its samples, with how they were obtained. The payload is the
+     * record; nothing in it is reviewed, so a set of this kind gets no review status. The corpus-wide listing
+     * leaves these out unless {@code qc} is asked for by name: one check over the corpus is one row per dataset,
+     * which would bury the sets that await a curator.
+     */
+    QC;
 
     /**
      * @return the lowercase external form, for use in JSON DTOs / API surfaces.
