@@ -20,6 +20,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.Assert;
 import ubic.gemma.core.security.audit.Audited;
+import ubic.gemma.model.common.auditAndSecurity.AuditEvent;
+import ubic.gemma.model.common.auditAndSecurity.Auditable;
+import ubic.gemma.model.common.auditAndSecurity.curation.Curatable;
+import ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails;
+import ubic.gemma.model.common.auditAndSecurity.eventType.TroubledStatusFlagEvent;
+import ubic.gemma.model.common.auditAndSecurity.eventType.NotTroubledStatusFlagEvent;
+import ubic.gemma.model.common.auditAndSecurity.eventType.NeedsAttentionEvent;
+import ubic.gemma.model.common.auditAndSecurity.eventType.DoesNotNeedAttentionEvent;
+import ubic.gemma.persistence.service.expression.arrayDesign.ArrayDesignDao;
+import ubic.gemma.persistence.service.expression.experiment.ExpressionExperimentDao;
+import java.util.EnumSet;
+import java.util.Set;
 import ubic.gemma.model.common.auditAndSecurity.Contact;
 import ubic.gemma.model.common.auditAndSecurity.ContactUtils;
 import ubic.gemma.model.common.auditAndSecurity.curation.Ticket;
@@ -78,12 +90,21 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
 
     private final TicketDao ticketDao;
     private final AuditTrailService auditTrailService;
+    private final ExpressionExperimentDao expressionExperimentDao;
+    private final ArrayDesignDao arrayDesignDao;
+
+    /** Ticket types that set {@code needsAttention}; the mapping {@link CurationDetailsService} reads by. */
+    private static final Set<TicketType> NEEDS_ATTENTION_TYPES = EnumSet.of(
+            TicketType.GENERIC, TicketType.BATCH_INFO_NEEDED, TicketType.QUALITY_REVIEW );
 
     @Autowired
-    public TicketServiceImpl( TicketDao ticketDao, AuditTrailService auditTrailService ) {
+    public TicketServiceImpl( TicketDao ticketDao, AuditTrailService auditTrailService,
+            ExpressionExperimentDao expressionExperimentDao, ArrayDesignDao arrayDesignDao ) {
         super( ticketDao );
         this.ticketDao = ticketDao;
         this.auditTrailService = auditTrailService;
+        this.expressionExperimentDao = expressionExperimentDao;
+        this.arrayDesignDao = arrayDesignDao;
     }
 
     @Override
@@ -172,6 +193,7 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
         // companion AuditTrail row inline after persistence.
         auditTrailService.addUpdateEvent( created, TicketOpenedEvent.class,
                 "Opened ticket '" + title + "' (type=" + type + ")" );
+        syncCurationFlags( created, targets, title );
         return created;
     }
 
@@ -242,6 +264,7 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
         // covers exactly the real-transition branch.
         auditTrailService.addUpdateEvent( saved, TicketStateChangedEvent.class,
                 old + " -> " + newState + ( reason != null && !reason.isEmpty() ? ": " + reason : "" ) );
+        syncCurationFlags( saved, saved.getTargets(), reason );
         return saved;
     }
 
@@ -345,6 +368,7 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
         // and a sixth type it does not know would break its audit-trail reads -- the regression that
         // backport was made to fix. The summary carries what actually happened.
         auditTrailService.addUpdateEvent( saved, TicketMetadataChangedEvent.class, summary );
+        syncCurationFlags( saved, Collections.singleton( tgt ), saved.getTitle() );
         return new TicketService.TargetAddition( saved, true );
     }
 
@@ -386,7 +410,77 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
         Ticket saved = ticketDao.save( attached );
         // Same reuse rationale as addTarget: no new AuditEventType, which Gemma 1.0 would not know.
         auditTrailService.addUpdateEvent( saved, TicketMetadataChangedEvent.class, summary );
+        syncCurationFlags( targetType, targetId, saved.getType(), false, null );
         return removedStatus;
+    }
+
+    private void syncCurationFlags( Ticket ticket, Collection<TicketTarget> targets, @Nullable String note ) {
+        for ( TicketTarget target : targets ) {
+            syncCurationFlags( target.getTargetType(), target.getTargetId(), ticket.getType(), false, note );
+        }
+    }
+
+    @Override
+    @Transactional
+    @SuppressWarnings("deprecation") // the CurationDetails events are the only thing that writes the flags
+    public void syncCurationFlags( TicketTargetType targetType, Long targetId, TicketType type,
+            boolean clearRaisedByFailure, @Nullable String note ) {
+        if ( !NEEDS_ATTENTION_TYPES.contains( type ) ) {
+            return;
+        }
+        Curatable curatable = loadCuratable( targetType, targetId );
+        if ( curatable == null ) {
+            return;
+        }
+        CurationDetails details = curatable.getCurationDetails();
+        List<Ticket> open = ticketDao.findOpenForTarget( targetType, targetId );
+
+        boolean needsAttention = open.stream().anyMatch( t -> NEEDS_ATTENTION_TYPES.contains( t.getType() ) );
+        if ( needsAttention && !details.getNeedsAttention() ) {
+            auditTrailService.addUpdateEvent( ( Auditable ) curatable, NeedsAttentionEvent.class, note );
+        } else if ( !needsAttention && details.getNeedsAttention()
+                && ( clearRaisedByFailure || !raisedByFailure( details ) ) ) {
+            auditTrailService.addUpdateEvent( ( Auditable ) curatable, DoesNotNeedAttentionEvent.class, note );
+        }
+    }
+
+    @Override
+    @Transactional
+    @SuppressWarnings("deprecation") // the CurationDetails events are the only thing that writes the flags
+    public void setTroubled( TicketTargetType targetType, Long targetId, boolean troubled, @Nullable String note ) {
+        Curatable curatable = loadCuratable( targetType, targetId );
+        // the events refuse to set a flag that already reads that way
+        if ( curatable == null || curatable.getCurationDetails().getTroubled() == troubled ) {
+            return;
+        }
+        auditTrailService.addUpdateEvent( ( Auditable ) curatable,
+                troubled ? TroubledStatusFlagEvent.class : NotTroubledStatusFlagEvent.class, note );
+    }
+
+    /** The target if it exists and carries curation details; a ticket may name one that no longer exists. */
+    @Nullable
+    private Curatable loadCuratable( TicketTargetType targetType, Long targetId ) {
+        Curatable curatable = null;
+        if ( targetType == TicketTargetType.EXPRESSION_EXPERIMENT ) {
+            curatable = expressionExperimentDao.load( targetId );
+        } else if ( targetType == TicketTargetType.ARRAY_DESIGN ) {
+            curatable = arrayDesignDao.load( targetId );
+        }
+        return curatable != null && curatable.getCurationDetails() != null ? curatable : null;
+    }
+
+    /**
+     * A failed analysis raises {@code needsAttention} through a subclass of {@link NeedsAttentionEvent}.
+     * Closing a ticket says nothing about that failure, so it does not clear such a flag.
+     */
+    @SuppressWarnings("deprecation")
+    private static boolean raisedByFailure( CurationDetails details ) {
+        AuditEvent last = details.getLastNeedsAttentionEvent();
+        if ( last == null || last.getEventType() == null ) {
+            return false;
+        }
+        Class<?> eventType = Hibernate.getClass( last.getEventType() );
+        return NeedsAttentionEvent.class.isAssignableFrom( eventType ) && eventType != NeedsAttentionEvent.class;
     }
 
     /** A finished ticket takes no target changes, whichever way it was finished. */

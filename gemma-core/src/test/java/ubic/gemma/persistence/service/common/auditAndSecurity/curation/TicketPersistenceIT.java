@@ -52,6 +52,12 @@ import ubic.gemma.model.common.auditAndSecurity.eventType.TicketStateChangedEven
 import ubic.gemma.model.common.auditAndSecurity.eventType.TicketTargetStatusChangedEvent;
 import ubic.gemma.persistence.service.common.auditAndSecurity.ContactDao;
 
+import ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails;
+import ubic.gemma.model.expression.arrayDesign.ArrayDesign;
+import ubic.gemma.model.genome.Taxon;
+import ubic.gemma.persistence.service.expression.arrayDesign.ArrayDesignDao;
+import ubic.gemma.persistence.service.genome.taxon.TaxonDao;
+
 import javax.sql.DataSource;
 import java.util.Arrays;
 import java.util.Collections;
@@ -115,6 +121,12 @@ public class TicketPersistenceIT extends BaseIntegrationTest5 {
     private ContactDao contactDao;
 
     @Autowired
+    private ArrayDesignDao arrayDesignDao;
+
+    @Autowired
+    private TaxonDao taxonDao;
+
+    @Autowired
     private DataSource dataSource;
 
     @Autowired
@@ -147,6 +159,34 @@ public class TicketPersistenceIT extends BaseIntegrationTest5 {
     private void flushAndClear() {
         sessionFactory.getCurrentSession().flush();
         sessionFactory.getCurrentSession().clear();
+    }
+
+    @Test
+    @DisplayName("a QUALITY_REVIEW ticket moves the platform's needsAttention flag and not troubled")
+    public void qualityReviewTicket_movesCurationFlags() {
+        Taxon taxon = Taxon.Factory.newInstance();
+        taxon.setCommonName( "ticket-it-taxon-" + UUID.randomUUID() );
+        taxon = taxonDao.create( taxon );
+        ArrayDesign ad = arrayDesignDao.create( ArrayDesign.Factory.newInstance( "ticket-it-" + UUID.randomUUID(), taxon ) );
+        flushAndClear();
+
+        Ticket ticket = ticketService.openTicket( reporter, TicketType.QUALITY_REVIEW, "bad platform",
+                Collections.singleton( TicketTarget.Factory.newInstance( TicketTargetType.ARRAY_DESIGN, ad.getId() ) ) );
+        flushAndClear();
+        CurationDetails flagged = arrayDesignDao.load( ad.getId() ).getCurationDetails();
+        assertFalse( flagged.getTroubled() );
+        assertTrue( flagged.getNeedsAttention() );
+        flushAndClear();
+
+        ticketService.transition( ticketDao.load( ticket.getId() ), TicketState.RESOLVED, reporter, "fixed" );
+        flushAndClear();
+        CurationDetails cleared = arrayDesignDao.load( ad.getId() ).getCurationDetails();
+        assertFalse( cleared.getNeedsAttention() );
+        flushAndClear();
+
+        ticketService.setTroubled( TicketTargetType.ARRAY_DESIGN, ad.getId(), true, "unusable" );
+        flushAndClear();
+        assertTrue( arrayDesignDao.load( ad.getId() ).getCurationDetails().getTroubled() );
     }
 
     @Test

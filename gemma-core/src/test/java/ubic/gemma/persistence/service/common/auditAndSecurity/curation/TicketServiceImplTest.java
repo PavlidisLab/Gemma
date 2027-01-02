@@ -11,6 +11,18 @@
  */
 package ubic.gemma.persistence.service.common.auditAndSecurity.curation;
 
+import ubic.gemma.model.common.auditAndSecurity.AuditAction;
+import ubic.gemma.model.common.auditAndSecurity.AuditEvent;
+import ubic.gemma.model.common.auditAndSecurity.Auditable;
+import ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails;
+import ubic.gemma.model.common.auditAndSecurity.eventType.TroubledStatusFlagEvent;
+import ubic.gemma.model.common.auditAndSecurity.eventType.NotTroubledStatusFlagEvent;
+import ubic.gemma.model.common.auditAndSecurity.eventType.NeedsAttentionEvent;
+import ubic.gemma.model.common.auditAndSecurity.eventType.DoesNotNeedAttentionEvent;
+import ubic.gemma.model.common.auditAndSecurity.eventType.FailedPCAAnalysisEvent;
+import ubic.gemma.model.expression.experiment.ExpressionExperiment;
+import ubic.gemma.persistence.service.expression.arrayDesign.ArrayDesignDao;
+import ubic.gemma.persistence.service.expression.experiment.ExpressionExperimentDao;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -61,6 +73,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -79,6 +92,12 @@ public class TicketServiceImplTest {
 
     @Mock
     private AuditTrailService auditTrailService;
+
+    @Mock
+    private ExpressionExperimentDao expressionExperimentDao;
+
+    @Mock
+    private ArrayDesignDao arrayDesignDao;
 
     @InjectMocks
     private TicketServiceImpl service;
@@ -138,6 +157,96 @@ public class TicketServiceImplTest {
         // @Audited can't target a method with no Auditable arg).
         verify( auditTrailService ).addUpdateEvent( eq( t ), eq( TicketOpenedEvent.class ),
                 org.mockito.ArgumentMatchers.contains( "missing batch info" ) );
+    }
+
+    private CurationDetails stubExperiment( boolean troubled, boolean needsAttention ) {
+        ExpressionExperiment ee = new ExpressionExperiment();
+        ee.setId( 100L );
+        CurationDetails details = new CurationDetails();
+        details.setTroubled( troubled );
+        details.setNeedsAttention( needsAttention );
+        ee.setCurationDetails( details );
+        when( expressionExperimentDao.load( 100L ) ).thenReturn( ee );
+        return details;
+    }
+
+    private void stubOpenTickets( TicketType... types ) {
+        when( ticketDao.findOpenForTarget( TicketTargetType.EXPRESSION_EXPERIMENT, 100L ) )
+                .thenReturn( java.util.Arrays.stream( types )
+                        .map( type -> Ticket.Factory.newInstance( type, "t", reporter ) )
+                        .collect( java.util.stream.Collectors.toList() ) );
+    }
+
+    @SuppressWarnings("deprecation")
+    private void sync( TicketType type, boolean clearRaisedByFailure ) {
+        service.syncCurationFlags( TicketTargetType.EXPRESSION_EXPERIMENT, 100L, type, clearRaisedByFailure, "why" );
+    }
+
+    @Test
+    public void openTicket_qualityReview_raisesNeedsAttentionOnly() {
+        stubDaoCreateEchoes();
+        stubExperiment( false, false );
+        stubOpenTickets( TicketType.QUALITY_REVIEW );
+
+        service.openTicket( reporter, TicketType.QUALITY_REVIEW, "bad", Collections.singleton( eeTarget ) );
+
+        verify( auditTrailService, never() ).addUpdateEvent( any( Auditable.class ), eq( TroubledStatusFlagEvent.class ), eq( "bad" ) );
+        verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( NeedsAttentionEvent.class ), eq( "bad" ) );
+    }
+
+    @Test
+    public void sync_lastTicketClosed_clearsNeedsAttentionAndLeavesTroubled() {
+        stubExperiment( true, true );
+        stubOpenTickets();
+
+        sync( TicketType.QUALITY_REVIEW, false );
+
+        verify( auditTrailService, never() ).addUpdateEvent( any( Auditable.class ), eq( NotTroubledStatusFlagEvent.class ), eq( "why" ) );
+        verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( DoesNotNeedAttentionEvent.class ), eq( "why" ) );
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void setTroubled_writesOnlyWhenTheFlagChanges() {
+        stubExperiment( false, false );
+
+        service.setTroubled( TicketTargetType.EXPRESSION_EXPERIMENT, 100L, false, "why" );
+        verifyNoInteractions( auditTrailService );
+
+        service.setTroubled( TicketTargetType.EXPRESSION_EXPERIMENT, 100L, true, "why" );
+        verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( TroubledStatusFlagEvent.class ), eq( "why" ) );
+    }
+
+    @Test
+    public void sync_flagsThatAgreeWithTheTickets_writeNothing() {
+        stubExperiment( true, true );
+        stubOpenTickets( TicketType.QUALITY_REVIEW );
+
+        sync( TicketType.QUALITY_REVIEW, false );
+
+        verifyNoInteractions( auditTrailService );
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void sync_failedAnalysisFlag_isClearedOnlyOnRequest() {
+        CurationDetails details = stubExperiment( false, true );
+        details.setLastNeedsAttentionEvent( AuditEvent.Factory.newInstance( new java.util.Date(), AuditAction.UPDATE,
+                null, null, null, new FailedPCAAnalysisEvent() ) );
+        stubOpenTickets();
+
+        sync( TicketType.GENERIC, false );
+        verifyNoInteractions( auditTrailService );
+
+        sync( TicketType.GENERIC, true );
+        verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( DoesNotNeedAttentionEvent.class ), eq( "why" ) );
+    }
+
+    @Test
+    public void sync_otherTicketTypes_leaveTheFlagsAlone() {
+        sync( TicketType.CURATION, true );
+
+        verifyNoInteractions( auditTrailService, expressionExperimentDao );
     }
 
     @Test

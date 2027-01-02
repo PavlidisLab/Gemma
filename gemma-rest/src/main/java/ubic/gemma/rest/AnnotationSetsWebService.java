@@ -204,7 +204,8 @@ public class AnnotationSetsWebService {
      */
     public Response listAnnotationSets( DatasetArg<?> datasetArg,
             @Nullable String role, @Nullable String source, @Nullable String createdBy,
-            @Nullable String shape ) {
+            @Nullable String shape, @Nullable String kind ) {
+        AgentCurationKind kindFilter = parseKindFilter( kind );
         AnnotationSetRole roleFilter = parseRoleFilter( role );
         AnnotationSetSource sourceFilter = parseSourceFilter( source );
         boolean metaShape = parseShapeIsMeta( shape );
@@ -216,6 +217,7 @@ public class AnnotationSetsWebService {
             for ( AnnotationSetSummaryValueObject s : summaries ) {
                 if ( sourceFilter != null && s.getSource() != sourceFilter ) continue;
                 if ( createdBy != null && !createdBy.equals( s.getCreatedBy() ) ) continue;
+                if ( !isListed( s.getKind(), kindFilter ) ) continue;
                 rows.add( toSummaryResponse( s ) );
             }
             return Response.ok( rows ).build();
@@ -225,6 +227,7 @@ public class AnnotationSetsWebService {
         for ( AnnotationSet a : sets ) {
             if ( sourceFilter != null && a.getSource() != sourceFilter ) continue;
             if ( createdBy != null && !createdBy.equals( a.getCreatedBy() ) ) continue;
+            if ( !isListed( a.getKind(), kindFilter ) ) continue;
             kept.add( a );
         }
         // One query for the whole page rather than one per set: a dataset routinely carries
@@ -414,6 +417,11 @@ public class AnnotationSetsWebService {
      * a kind, because silently ignoring an unrecognized value would serve an unfiltered list to a
      * caller that believes it filtered — the exact failure this parameter exists to fix.
      */
+    /** With no kind asked for, every kind but {@link AgentCurationKind#QC}, which is not up for review. */
+    private static boolean isListed( @Nullable AgentCurationKind kind, @Nullable AgentCurationKind kindFilter ) {
+        return kindFilter == null ? kind != AgentCurationKind.QC : kind == kindFilter;
+    }
+
     @Nullable
     private AgentCurationKind parseKindFilter( @Nullable String kind ) {
         if ( kind == null || kind.isBlank() || "all".equalsIgnoreCase( kind ) ) {

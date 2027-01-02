@@ -60,7 +60,9 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
         super( AnnotationSet.class, sessionFactory );
     }
 
-    @Nullable
+    /** For queries that count or pick proposals, where a {@link AgentCurationKind#QC} set is neither. */
+    private static final String NOT_QC = " and ( a.kind is null or a.kind <> :unlistedKind )";
+
     /** With no kind asked for, every kind but {@link AgentCurationKind#QC}. */
     private static final String KIND_PREDICATE =
             " and ( ( :kind is null and ( a.kind is null or a.kind <> :unlistedKind ) ) or a.kind = :kind )";
@@ -113,10 +115,11 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
         @SuppressWarnings("unchecked")
         List<AnnotationSet> rows = getSessionFactory().getCurrentSession()
                 .createQuery( "from AnnotationSet a where a.investigation = :inv "
-                        + "and ( :role is null or a.role = :role ) "
-                        + "order by a.createdAt desc, a.id desc" )
+                        + "and ( :role is null or a.role = :role )" + NOT_QC
+                        + " order by a.createdAt desc, a.id desc" )
                 .setParameter( "inv", investigation )
                 .setParameter( "role", roleFilter )
+                .setParameter( "unlistedKind", AgentCurationKind.QC )
                 .setMaxResults( 1 )
                 .list();
         return rows.isEmpty() ? null : rows.get( 0 );
@@ -127,9 +130,10 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
             @Nullable AnnotationSetRole roleFilter ) {
         Long n = ( Long ) getSessionFactory().getCurrentSession()
                 .createQuery( "select count(a) from AnnotationSet a where a.investigation = :inv "
-                        + "and ( :role is null or a.role = :role )" )
+                        + "and ( :role is null or a.role = :role )" + NOT_QC )
                 .setParameter( "inv", investigation )
                 .setParameter( "role", roleFilter )
+                .setParameter( "unlistedKind", AgentCurationKind.QC )
                 .uniqueResult();
         return n == null ? 0L : n;
     }
@@ -234,7 +238,7 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
 
     @Override
     public long countSince( @Nullable Date since, @Nullable AnnotationSetRole roleFilter ) {
-        StringBuilder hql = new StringBuilder( "select count(a) from AnnotationSet a where 1=1" );
+        StringBuilder hql = new StringBuilder( "select count(a) from AnnotationSet a where 1=1" + NOT_QC );
         if ( since != null ) {
             hql.append( " and a.createdAt >= :since" );
         }
@@ -246,6 +250,7 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
         if ( since != null ) {
             q.setParameter( "since", since );
         }
+        q.setParameter( "unlistedKind", AgentCurationKind.QC );
         if ( roleFilter != null ) {
             q.setParameter( "role", roleFilter );
         }
@@ -256,13 +261,14 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
     @Override
     @SuppressWarnings("unchecked")
     public Map<AnnotationSetRole, Long> countByRoleSince( @Nullable Date since ) {
-        StringBuilder hql = new StringBuilder( "select a.role, count(a) from AnnotationSet a" );
+        StringBuilder hql = new StringBuilder( "select a.role, count(a) from AnnotationSet a where 1=1" + NOT_QC );
         if ( since != null ) {
-            hql.append( " where a.createdAt >= :since" );
+            hql.append( " and a.createdAt >= :since" );
         }
         hql.append( " group by a.role" );
         org.hibernate.query.Query<Object[]> q = getSessionFactory().getCurrentSession()
                 .createQuery( hql.toString(), Object[].class );
+        q.setParameter( "unlistedKind", AgentCurationKind.QC );
         if ( since != null ) {
             q.setParameter( "since", since );
         }
@@ -279,7 +285,7 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
     @Override
     public long countDistinctRunIdsSince( @Nullable Date since,
             @Nullable AnnotationSetRole roleFilter ) {
-        StringBuilder hql = new StringBuilder( "select count(distinct a.runId) from AnnotationSet a where 1=1" );
+        StringBuilder hql = new StringBuilder( "select count(distinct a.runId) from AnnotationSet a where 1=1" + NOT_QC );
         if ( since != null ) {
             hql.append( " and a.createdAt >= :since" );
         }
@@ -291,6 +297,7 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
         if ( since != null ) {
             q.setParameter( "since", since );
         }
+        q.setParameter( "unlistedKind", AgentCurationKind.QC );
         if ( roleFilter != null ) {
             q.setParameter( "role", roleFilter );
         }
@@ -301,12 +308,13 @@ public class AnnotationSetDaoImpl extends AbstractDao<AnnotationSet>
     @Nullable
     @Override
     public Date findLatestCreatedAt( @Nullable AnnotationSetRole roleFilter ) {
-        StringBuilder hql = new StringBuilder( "select max(a.createdAt) from AnnotationSet a" );
+        StringBuilder hql = new StringBuilder( "select max(a.createdAt) from AnnotationSet a where 1=1" + NOT_QC );
         if ( roleFilter != null ) {
-            hql.append( " where a.role = :role" );
+            hql.append( " and a.role = :role" );
         }
         org.hibernate.query.Query<?> q = getSessionFactory().getCurrentSession()
                 .createQuery( hql.toString() );
+        q.setParameter( "unlistedKind", AgentCurationKind.QC );
         if ( roleFilter != null ) {
             q.setParameter( "role", roleFilter );
         }
