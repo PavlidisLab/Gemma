@@ -2691,9 +2691,12 @@ public class DatasetsWebService {
             @QueryParam("createdBy") @Nullable String createdBy,
             @Parameter(description = "Response shape: `full` (default; carries payloadJson) "
                     + "or `meta` (thin projection, payloadSize only).")
-            @QueryParam("shape") @Nullable String shape
+            @QueryParam("shape") @Nullable String shape,
+            @Parameter(description = "Filter by kind: `proposal`, `audit`, `evaluation`, `qc`, or `all` (default). "
+                    + "`all` leaves out `qc`, which is listed only when asked for by name.")
+            @QueryParam("kind") @Nullable String kind
     ) {
-        return annotationSetsWebService.listAnnotationSets( datasetArg, role, source, createdBy, shape );
+        return annotationSetsWebService.listAnnotationSets( datasetArg, role, source, createdBy, shape, kind );
     }
 
     /* ============== curation decisions (refusals) ============== */
@@ -5787,6 +5790,10 @@ public class DatasetsWebService {
         if ( set.getRole() != AnnotationSetRole.PROPOSAL ) {
             throw new BadRequestException( "Annotation set " + setId + " is a " + set.getRole()
                     + ", not a PROPOSAL; only a proposal can be recorded as the source of an applied change." );
+        }
+        if ( set.getKind() == AgentCurationKind.QC ) {
+            throw new BadRequestException( "Annotation set " + setId
+                    + " holds QC measures, not a proposal that can be applied." );
         }
         return set;
     }

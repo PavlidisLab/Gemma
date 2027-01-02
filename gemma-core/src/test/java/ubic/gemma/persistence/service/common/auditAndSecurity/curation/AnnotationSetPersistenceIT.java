@@ -531,6 +531,14 @@ public class AnnotationSetPersistenceIT extends BaseIntegrationTest5 {
         assertEquals( Collections.singletonList( proposal.getId() ), listed );
         assertEquals( 1L, annotationSetDao.countSummaries( null, null, null, null, null, ids ) );
         assertEquals( 1L, annotationSetDao.countSummaries( null, null, null, AgentCurationKind.QC, null, ids ) );
+        // the counts and the latest pick behind GET /preboarded and the admin activity panel
+        assertEquals( 1L, annotationSetDao.countByInvestigation( preboarded, null ) );
+        assertEquals( proposal.getId(),
+                annotationSetDao.findLatestByInvestigation( preboarded, AnnotationSetRole.PROPOSAL ).getId() );
+        annotationSetDao.countSince( null, AnnotationSetRole.PROPOSAL );
+        annotationSetDao.countByRoleSince( new Date( 0 ) );
+        annotationSetDao.countDistinctRunIdsSince( null, null );
+        annotationSetDao.findLatestCreatedAt( AnnotationSetRole.PROPOSAL );
     }
 
     @Test
