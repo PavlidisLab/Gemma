@@ -350,11 +350,12 @@ public interface TicketService extends BaseService<Ticket> {
             int limit );
 
     /**
-     * Make a target's {@code troubled} and {@code needsAttention} flags agree with its open tickets.
-     * {@code troubled} is an open {@link TicketType#QUALITY_REVIEW} ticket; {@code needsAttention} is an open
-     * {@code QUALITY_REVIEW}, {@link TicketType#GENERIC} or {@link TicketType#BATCH_INFO_NEEDED} one. Every
-     * ticket change made through this service calls it. Does nothing for other ticket types, for targets
-     * that carry no curation details, or for targets that do not exist.
+     * Make a target's {@code needsAttention} flag agree with its open tickets: it is set while a
+     * {@link TicketType#QUALITY_REVIEW}, {@link TicketType#GENERIC} or {@link TicketType#BATCH_INFO_NEEDED} ticket
+     * is open. Every ticket change made through this service calls it. Does nothing for other ticket types, for
+     * targets that carry no curation details, or for targets that do not exist.
+     * <p>
+     * No ticket changes {@code troubled}; see {@link #setTroubled}.
      *
      * @param type                 the type of ticket that changed
      * @param clearRaisedByFailure also clear a {@code needsAttention} raised by a failed analysis; for a
@@ -363,4 +364,13 @@ public interface TicketService extends BaseService<Ticket> {
      */
     void syncCurationFlags( TicketTargetType targetType, Long targetId, TicketType type,
             boolean clearRaisedByFailure, @Nullable String note );
+
+    /**
+     * Set or clear a target's {@code troubled} flag, which marks data with a problem that may not be resolvable and
+     * hides it from non-curators. Only an explicit request calls this; opening or closing a ticket does not. Does
+     * nothing if the flag already reads that way, or if the target carries no curation details or does not exist.
+     *
+     * @param note recorded on the audit event
+     */
+    void setTroubled( TicketTargetType targetType, Long targetId, boolean troubled, @Nullable String note );
 }

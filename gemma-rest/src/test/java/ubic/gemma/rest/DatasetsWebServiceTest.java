@@ -2857,6 +2857,8 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
                 eq( ubic.gemma.model.common.auditAndSecurity.curation.TicketType.QUALITY_REVIEW ),
                 eq( "data quality issue" ),
                 anyCollection() );
+        verify( ticketService ).setTroubled(
+                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L, true, "data quality issue" );
         verifyNoInteractions( auditTrailService );
     }
 
@@ -2885,6 +2887,8 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
                 eq( ubic.gemma.model.common.auditAndSecurity.curation.TicketState.RESOLVED ),
                 any( ubic.gemma.model.common.auditAndSecurity.User.class ),
                 isNull() );
+        verify( ticketService ).setTroubled(
+                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L, false, null );
         verifyNoInteractions( auditTrailService );
     }
 

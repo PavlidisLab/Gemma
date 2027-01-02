@@ -428,28 +428,12 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
         if ( !NEEDS_ATTENTION_TYPES.contains( type ) ) {
             return;
         }
-        Curatable curatable;
-        if ( targetType == TicketTargetType.EXPRESSION_EXPERIMENT ) {
-            curatable = expressionExperimentDao.load( targetId );
-        } else if ( targetType == TicketTargetType.ARRAY_DESIGN ) {
-            curatable = arrayDesignDao.load( targetId );
-        } else {
-            return;
-        }
-        // a ticket may name a target that no longer exists
-        if ( curatable == null || curatable.getCurationDetails() == null ) {
+        Curatable curatable = loadCuratable( targetType, targetId );
+        if ( curatable == null ) {
             return;
         }
         CurationDetails details = curatable.getCurationDetails();
         List<Ticket> open = ticketDao.findOpenForTarget( targetType, targetId );
-
-        if ( type == TicketType.QUALITY_REVIEW ) {
-            boolean troubled = open.stream().anyMatch( t -> t.getType() == TicketType.QUALITY_REVIEW );
-            if ( troubled != details.getTroubled() ) {
-                auditTrailService.addUpdateEvent( ( Auditable ) curatable,
-                        troubled ? TroubledStatusFlagEvent.class : NotTroubledStatusFlagEvent.class, note );
-            }
-        }
 
         boolean needsAttention = open.stream().anyMatch( t -> NEEDS_ATTENTION_TYPES.contains( t.getType() ) );
         if ( needsAttention && !details.getNeedsAttention() ) {
@@ -458,6 +442,31 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
                 && ( clearRaisedByFailure || !raisedByFailure( details ) ) ) {
             auditTrailService.addUpdateEvent( ( Auditable ) curatable, DoesNotNeedAttentionEvent.class, note );
         }
+    }
+
+    @Override
+    @Transactional
+    @SuppressWarnings("deprecation") // the CurationDetails events are the only thing that writes the flags
+    public void setTroubled( TicketTargetType targetType, Long targetId, boolean troubled, @Nullable String note ) {
+        Curatable curatable = loadCuratable( targetType, targetId );
+        // the events refuse to set a flag that already reads that way
+        if ( curatable == null || curatable.getCurationDetails().getTroubled() == troubled ) {
+            return;
+        }
+        auditTrailService.addUpdateEvent( ( Auditable ) curatable,
+                troubled ? TroubledStatusFlagEvent.class : NotTroubledStatusFlagEvent.class, note );
+    }
+
+    /** The target if it exists and carries curation details; a ticket may name one that no longer exists. */
+    @Nullable
+    private Curatable loadCuratable( TicketTargetType targetType, Long targetId ) {
+        Curatable curatable = null;
+        if ( targetType == TicketTargetType.EXPRESSION_EXPERIMENT ) {
+            curatable = expressionExperimentDao.load( targetId );
+        } else if ( targetType == TicketTargetType.ARRAY_DESIGN ) {
+            curatable = arrayDesignDao.load( targetId );
+        }
+        return curatable != null && curatable.getCurationDetails() != null ? curatable : null;
     }
 
     /**

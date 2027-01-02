@@ -162,7 +162,7 @@ public class TicketPersistenceIT extends BaseIntegrationTest5 {
     }
 
     @Test
-    @DisplayName("a QUALITY_REVIEW ticket sets the platform's troubled and needsAttention flags, and resolving it clears them")
+    @DisplayName("a QUALITY_REVIEW ticket moves the platform's needsAttention flag and not troubled")
     public void qualityReviewTicket_movesCurationFlags() {
         Taxon taxon = Taxon.Factory.newInstance();
         taxon.setCommonName( "ticket-it-taxon-" + UUID.randomUUID() );
@@ -174,15 +174,19 @@ public class TicketPersistenceIT extends BaseIntegrationTest5 {
                 Collections.singleton( TicketTarget.Factory.newInstance( TicketTargetType.ARRAY_DESIGN, ad.getId() ) ) );
         flushAndClear();
         CurationDetails flagged = arrayDesignDao.load( ad.getId() ).getCurationDetails();
-        assertTrue( flagged.getTroubled() );
+        assertFalse( flagged.getTroubled() );
         assertTrue( flagged.getNeedsAttention() );
         flushAndClear();
 
         ticketService.transition( ticketDao.load( ticket.getId() ), TicketState.RESOLVED, reporter, "fixed" );
         flushAndClear();
         CurationDetails cleared = arrayDesignDao.load( ad.getId() ).getCurationDetails();
-        assertFalse( cleared.getTroubled() );
         assertFalse( cleared.getNeedsAttention() );
+        flushAndClear();
+
+        ticketService.setTroubled( TicketTargetType.ARRAY_DESIGN, ad.getId(), true, "unusable" );
+        flushAndClear();
+        assertTrue( arrayDesignDao.load( ad.getId() ).getCurationDetails().getTroubled() );
     }
 
     @Test

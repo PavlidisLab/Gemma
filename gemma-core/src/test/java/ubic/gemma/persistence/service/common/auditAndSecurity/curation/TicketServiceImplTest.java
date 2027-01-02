@@ -183,26 +183,38 @@ public class TicketServiceImplTest {
     }
 
     @Test
-    public void openTicket_qualityReview_raisesTroubledAndNeedsAttention() {
+    public void openTicket_qualityReview_raisesNeedsAttentionOnly() {
         stubDaoCreateEchoes();
         stubExperiment( false, false );
         stubOpenTickets( TicketType.QUALITY_REVIEW );
 
         service.openTicket( reporter, TicketType.QUALITY_REVIEW, "bad", Collections.singleton( eeTarget ) );
 
-        verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( TroubledStatusFlagEvent.class ), eq( "bad" ) );
+        verify( auditTrailService, never() ).addUpdateEvent( any( Auditable.class ), eq( TroubledStatusFlagEvent.class ), eq( "bad" ) );
         verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( NeedsAttentionEvent.class ), eq( "bad" ) );
     }
 
     @Test
-    public void sync_lastTicketClosed_clearsBothFlags() {
+    public void sync_lastTicketClosed_clearsNeedsAttentionAndLeavesTroubled() {
         stubExperiment( true, true );
         stubOpenTickets();
 
         sync( TicketType.QUALITY_REVIEW, false );
 
-        verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( NotTroubledStatusFlagEvent.class ), eq( "why" ) );
+        verify( auditTrailService, never() ).addUpdateEvent( any( Auditable.class ), eq( NotTroubledStatusFlagEvent.class ), eq( "why" ) );
         verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( DoesNotNeedAttentionEvent.class ), eq( "why" ) );
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void setTroubled_writesOnlyWhenTheFlagChanges() {
+        stubExperiment( false, false );
+
+        service.setTroubled( TicketTargetType.EXPRESSION_EXPERIMENT, 100L, false, "why" );
+        verifyNoInteractions( auditTrailService );
+
+        service.setTroubled( TicketTargetType.EXPRESSION_EXPERIMENT, 100L, true, "why" );
+        verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( TroubledStatusFlagEvent.class ), eq( "why" ) );
     }
 
     @Test

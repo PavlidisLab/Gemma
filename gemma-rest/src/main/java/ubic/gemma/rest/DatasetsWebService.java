@@ -3654,6 +3654,9 @@ public class DatasetsWebService {
             applyFlagViaTickets( ee, body.getTroubled(), TicketType.QUALITY_REVIEW,
                     Collections.singleton( TicketType.QUALITY_REVIEW ),
                     body.getNote(), "Dataset flagged as troubled" );
+            // tickets never move this flag; only this explicit request does
+            ticketService.setTroubled( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId(), body.getTroubled(),
+                    body.getNote() );
         }
         if ( body.getNeedsAttention() != null ) {
             applyFlagViaTickets( ee, body.getNeedsAttention(), TicketType.GENERIC,
