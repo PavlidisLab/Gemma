@@ -704,10 +704,7 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
         when( expressionExperimentService.load( 1L ) ).thenReturn( ee );
         when( expressionExperimentService.getEnhancedFilters( any(), any(), any(), anyLong(), any() ) ).thenAnswer( a -> a.getArgument( 0 ) );
         when( expressionExperimentService.getSort( any(), any(), any() ) ).thenAnswer( a -> Sort.by( null, a.getArgument( 0 ), a.getArgument( 1 ), a.getArgument( 2 ) ) );
-        // Curation-details PUT routes troubled/needsAttention flips through TicketService, which requires
-        // a non-null current user. @WithMockUser populates the SecurityContext but the UserManager mock
-        // returns null by default; stub a User so applyFlagViaTickets clears its "No authenticated user"
-        // guard.
+        // some write routes need a current user, and the UserManager mock returns null by default
         User actor = mock( User.class );
         when( userManager.getCurrentUser() ).thenReturn( actor );
         // Every curation commit now reads the dataset before it writes, to keep what the commit displaces as a
@@ -2838,13 +2835,7 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
     @WithMockUser(authorities = "GROUP_ADMIN")
     public void testUpdateDatasetCurationDetailsSetsTroubled() {
         ee.setId( 1L );
-        ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails cd =
-                new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails();
-        cd.setTroubled( false );
-        ee.setCurationDetails( cd );
-        when( ticketService.findOpenForTarget(
-                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L ) )
-                .thenReturn( Collections.emptyList() );
+        ee.setCurationDetails( new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails() );
 
         DatasetsWebService.CurationDetailsUpdateRequest body = new DatasetsWebService.CurationDetailsUpdateRequest();
         body.setTroubled( true );
@@ -2853,29 +2844,16 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
         assertThat( target( "/datasets/1/curationDetails" ).request().put( jakarta.ws.rs.client.Entity.json( body ) ) )
                 .hasStatus( Response.Status.OK );
 
-        verify( ticketService ).openTicket( any( ubic.gemma.model.common.auditAndSecurity.User.class ),
-                eq( ubic.gemma.model.common.auditAndSecurity.curation.TicketType.QUALITY_REVIEW ),
-                eq( "data quality issue" ),
-                anyCollection() );
         verify( ticketService ).setTroubled(
                 ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L, true, "data quality issue" );
-        verifyNoInteractions( auditTrailService );
+        verifyNoMoreInteractions( ticketService );
     }
 
     @Test
     @WithMockUser(authorities = "GROUP_ADMIN")
     public void testUpdateDatasetCurationDetailsClearsTroubled() {
         ee.setId( 1L );
-        ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails cd =
-                new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails();
-        cd.setTroubled( true );
-        ee.setCurationDetails( cd );
-        ubic.gemma.model.common.auditAndSecurity.curation.Ticket open = mock( ubic.gemma.model.common.auditAndSecurity.curation.Ticket.class );
-        when( open.getType() ).thenReturn( ubic.gemma.model.common.auditAndSecurity.curation.TicketType.QUALITY_REVIEW );
-        when( open.getState() ).thenReturn( ubic.gemma.model.common.auditAndSecurity.curation.TicketState.OPEN );
-        when( ticketService.findOpenForTarget(
-                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L ) )
-                .thenReturn( Collections.singletonList( open ) );
+        ee.setCurationDetails( new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails() );
 
         DatasetsWebService.CurationDetailsUpdateRequest body = new DatasetsWebService.CurationDetailsUpdateRequest();
         body.setTroubled( false );
@@ -2883,49 +2861,16 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
         assertThat( target( "/datasets/1/curationDetails" ).request().put( jakarta.ws.rs.client.Entity.json( body ) ) )
                 .hasStatus( Response.Status.OK );
 
-        verify( ticketService ).transition( eq( open ),
-                eq( ubic.gemma.model.common.auditAndSecurity.curation.TicketState.RESOLVED ),
-                any( ubic.gemma.model.common.auditAndSecurity.User.class ),
-                isNull() );
         verify( ticketService ).setTroubled(
                 ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L, false, null );
-        verifyNoInteractions( auditTrailService );
-    }
-
-    @Test
-    @WithMockUser(authorities = "GROUP_ADMIN")
-    public void testUpdateDatasetCurationDetailsTroubledWithOpenTicketOnlySyncsTheFlag() {
-        ee.setId( 1L );
-        ee.setCurationDetails( new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails() );
-        ubic.gemma.model.common.auditAndSecurity.curation.Ticket open = mock( ubic.gemma.model.common.auditAndSecurity.curation.Ticket.class );
-        when( open.getType() ).thenReturn( ubic.gemma.model.common.auditAndSecurity.curation.TicketType.QUALITY_REVIEW );
-        when( ticketService.findOpenForTarget(
-                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L ) )
-                .thenReturn( Collections.singletonList( open ) );
-
-        DatasetsWebService.CurationDetailsUpdateRequest body = new DatasetsWebService.CurationDetailsUpdateRequest();
-        body.setTroubled( true );
-
-        assertThat( target( "/datasets/1/curationDetails" ).request().put( jakarta.ws.rs.client.Entity.json( body ) ) )
-                .hasStatus( Response.Status.OK );
-
-        verify( ticketService ).syncCurationFlags(
-                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L,
-                ubic.gemma.model.common.auditAndSecurity.curation.TicketType.QUALITY_REVIEW, false, null );
-        verify( ticketService, never() ).openTicket( any(), any(), any(), anyCollection() );
+        verifyNoMoreInteractions( ticketService );
     }
 
     @Test
     @WithMockUser(authorities = "GROUP_ADMIN")
     public void testUpdateDatasetCurationDetailsSetsNeedsAttention() {
         ee.setId( 1L );
-        ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails cd =
-                new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails();
-        cd.setNeedsAttention( false );
-        ee.setCurationDetails( cd );
-        when( ticketService.findOpenForTarget(
-                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L ) )
-                .thenReturn( Collections.emptyList() );
+        ee.setCurationDetails( new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails() );
 
         DatasetsWebService.CurationDetailsUpdateRequest body = new DatasetsWebService.CurationDetailsUpdateRequest();
         body.setNeedsAttention( true );
@@ -2934,27 +2879,16 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
         assertThat( target( "/datasets/1/curationDetails" ).request().put( jakarta.ws.rs.client.Entity.json( body ) ) )
                 .hasStatus( Response.Status.OK );
 
-        verify( ticketService ).openTicket( any( ubic.gemma.model.common.auditAndSecurity.User.class ),
-                eq( ubic.gemma.model.common.auditAndSecurity.curation.TicketType.GENERIC ),
-                eq( "needs review" ),
-                anyCollection() );
-        verifyNoInteractions( auditTrailService );
+        verify( ticketService ).setNeedsAttention(
+                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L, true, "needs review" );
+        verifyNoMoreInteractions( ticketService );
     }
 
     @Test
     @WithMockUser(authorities = "GROUP_ADMIN")
     public void testUpdateDatasetCurationDetailsClearsNeedsAttention() {
         ee.setId( 1L );
-        ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails cd =
-                new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails();
-        cd.setNeedsAttention( true );
-        ee.setCurationDetails( cd );
-        ubic.gemma.model.common.auditAndSecurity.curation.Ticket open = mock( ubic.gemma.model.common.auditAndSecurity.curation.Ticket.class );
-        when( open.getType() ).thenReturn( ubic.gemma.model.common.auditAndSecurity.curation.TicketType.GENERIC );
-        when( open.getState() ).thenReturn( ubic.gemma.model.common.auditAndSecurity.curation.TicketState.OPEN );
-        when( ticketService.findOpenForTarget(
-                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L ) )
-                .thenReturn( Collections.singletonList( open ) );
+        ee.setCurationDetails( new ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails() );
 
         DatasetsWebService.CurationDetailsUpdateRequest body = new DatasetsWebService.CurationDetailsUpdateRequest();
         body.setNeedsAttention( false );
@@ -2962,11 +2896,9 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
         assertThat( target( "/datasets/1/curationDetails" ).request().put( jakarta.ws.rs.client.Entity.json( body ) ) )
                 .hasStatus( Response.Status.OK );
 
-        verify( ticketService ).transition( eq( open ),
-                eq( ubic.gemma.model.common.auditAndSecurity.curation.TicketState.RESOLVED ),
-                any( ubic.gemma.model.common.auditAndSecurity.User.class ),
-                isNull() );
-        verifyNoInteractions( auditTrailService );
+        verify( ticketService ).setNeedsAttention(
+                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L, false, null );
+        verifyNoMoreInteractions( ticketService );
     }
 
     @Test
@@ -2996,10 +2928,6 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
         cd.setTroubled( false );
         cd.setNeedsAttention( false );
         ee.setCurationDetails( cd );
-        when( ticketService.findOpenForTarget(
-                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L ) )
-                .thenReturn( Collections.emptyList() );
-
         DatasetsWebService.CurationDetailsUpdateRequest body = new DatasetsWebService.CurationDetailsUpdateRequest();
         body.setTroubled( true );
         body.setNeedsAttention( true );
@@ -3009,15 +2937,10 @@ public class DatasetsWebServiceTest extends BaseJerseyTest5 {
         assertThat( target( "/datasets/1/curationDetails" ).request().put( jakarta.ws.rs.client.Entity.json( body ) ) )
                 .hasStatus( Response.Status.OK );
 
-        // troubled=true -> QUALITY_REVIEW ticket, needsAttention=true -> GENERIC ticket
-        verify( ticketService ).openTicket( any( ubic.gemma.model.common.auditAndSecurity.User.class ),
-                eq( ubic.gemma.model.common.auditAndSecurity.curation.TicketType.QUALITY_REVIEW ),
-                eq( "bad batch" ),
-                anyCollection() );
-        verify( ticketService ).openTicket( any( ubic.gemma.model.common.auditAndSecurity.User.class ),
-                eq( ubic.gemma.model.common.auditAndSecurity.curation.TicketType.GENERIC ),
-                eq( "bad batch" ),
-                anyCollection() );
+        verify( ticketService ).setTroubled(
+                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L, true, "bad batch" );
+        verify( ticketService ).setNeedsAttention(
+                ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType.EXPRESSION_EXPERIMENT, 1L, true, "bad batch" );
         // curationNote still flows through legacy auditTrailService event path
         verify( auditTrailService ).addUpdateEvent( ee,
                 ubic.gemma.model.common.auditAndSecurity.eventType.CurationNoteUpdateEvent.class, "flagged" );

@@ -118,8 +118,6 @@ import ubic.gemma.model.common.auditAndSecurity.curation.AnnotationSetSource;
 import ubic.gemma.model.common.auditAndSecurity.curation.CurationDetails;
 import ubic.gemma.model.common.auditAndSecurity.curation.CurationDetailsValueObject;
 import ubic.gemma.model.common.auditAndSecurity.curation.Ticket;
-import ubic.gemma.model.common.auditAndSecurity.curation.TicketState;
-import ubic.gemma.model.common.auditAndSecurity.curation.TicketTarget;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketTargetType;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketType;
 import ubic.gemma.model.common.auditAndSecurity.curation.TicketSearchHitValueObject;
@@ -3609,32 +3607,19 @@ public class DatasetsWebService {
     }
 
     /**
-     * @deprecated per Decision 1 of {@code AUDIT_AS_WORKFLOW_RECCE.md} the
-     * {@code troubled} / {@code needsAttention} flips are now backed by
-     * {@link TicketService}: a {@code troubled=true} flip opens a
-     * {@link TicketType#QUALITY_REVIEW} ticket, {@code troubled=false} resolves the
-     * matching open ticket(s), and analogously for {@code needsAttention}
-     * (mapped to {@link TicketType#GENERIC} on open). Clients should migrate to
-     * {@code POST /tickets} + {@code PUT /tickets/{id}} on {@code TicketsWebService}.
-     * The endpoint is retained for back-compat while the UI moves over.
-     * The {@code curationNote} field is still routed through
-     * {@link CurationNoteUpdateEvent} pending the note-to-ticket-comment migration
-     * (see {@code CURATION_DETAILS_RETIREMENT.md}).
+     * Sets the dataset's {@code troubled} and {@code needsAttention} flags directly: no ticket is opened, resolved
+     * or otherwise touched.
      */
     @PUT
     @Path("/{dataset}/curationDetails")
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     @PreAuthorize("hasAuthority('GROUP_CURATOR')")
-    @Deprecated
-    @Operation(summary = "Update the curation details of a dataset (deprecated; use /tickets)",
-            description = "DEPRECATED — the troubled/needsAttention flips are now backed by the Ticket layer "
-                    + "(see /tickets). Setting troubled=true opens a QUALITY_REVIEW ticket targeting the dataset; "
-                    + "troubled=false resolves all open QUALITY_REVIEW tickets. needsAttention=true opens a GENERIC "
-                    + "ticket; needsAttention=false resolves all open GENERIC/BATCH_INFO_NEEDED tickets. "
-                    + "An optional `note` is supplied as the ticket title (on open) or transition reason (on resolve). "
-                    + "`curationNote` is still applied via the legacy CurationNoteUpdateEvent pending the note-to-comment "
-                    + "migration. New clients should call /tickets directly.",
+    @Operation(summary = "Set a dataset's curation flags and curation note",
+            description = "Sets `troubled` (the data has a problem that may not be resolvable; hides the dataset from "
+                    + "non-curators), `needsAttention` and `curationNote`. Only the fields provided are changed. No "
+                    + "ticket is opened or resolved. An optional `note` is recorded with a flag change. A later change "
+                    + "to a ticket on the dataset can set or clear `needsAttention` again.",
             security = { @SecurityRequirement(name = "basicAuth", scopes = { "GROUP_ADMIN" }),
                     @SecurityRequirement(name = "cookieAuth", scopes = { "GROUP_ADMIN" }) },
             responses = {
@@ -3649,21 +3634,15 @@ public class DatasetsWebService {
             throw new BadRequestException( "A request body is required." );
         }
         ExpressionExperiment ee = datasetArgService.getEntity( datasetArg );
-        // applied whatever the flag reads now: an open ticket and its flag can disagree
         if ( body.getTroubled() != null ) {
-            applyFlagViaTickets( ee, body.getTroubled(), TicketType.QUALITY_REVIEW,
-                    Collections.singleton( TicketType.QUALITY_REVIEW ),
-                    body.getNote(), "Dataset flagged as troubled" );
-            // tickets never move this flag; only this explicit request does
             ticketService.setTroubled( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId(), body.getTroubled(),
                     body.getNote() );
         }
         if ( body.getNeedsAttention() != null ) {
-            applyFlagViaTickets( ee, body.getNeedsAttention(), TicketType.GENERIC,
-                    EnumSet.of( TicketType.GENERIC, TicketType.BATCH_INFO_NEEDED ),
-                    body.getNote(), "Dataset needs attention" );
+            ticketService.setNeedsAttention( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId(),
+                    body.getNeedsAttention(), body.getNote() );
         }
-        // the ticket layer wrote the flags to its own instance; a stale one would merge them back below
+        // the flags were written to another instance; a stale one would merge them back below
         ee = datasetArgService.getEntity( datasetArg );
         if ( body.getCurationNote() != null ) {
             // Curation notes do not yet map onto ticket comments — keep the legacy event path
@@ -6982,52 +6961,6 @@ public class DatasetsWebService {
         public String getSubmittedUri() { return submittedUri; }
         /** The URI now stored (equals {@code submittedUri} when only the label changed). */
         public String getCanonicalUri() { return canonicalUri; }
-    }
-
-    /**
-     * Ticket-layer back-end for the legacy {@code troubled} / {@code needsAttention} flips.
-     * Opens a ticket of {@code openType} (when {@code on=true} and no matching open ticket exists),
-     * or transitions every open ticket whose type is in {@code resolveTypes} to
-     * {@link TicketState#RESOLVED} (when {@code on=false}).
-     *
-     * @param note         optional human note supplied on the legacy request; used as ticket title
-     *                     on open and as transition reason on resolve.
-     * @param defaultTitle fallback ticket title when {@code note} is blank.
-     */
-    private void applyFlagViaTickets( ExpressionExperiment ee, boolean on, TicketType openType,
-            Set<TicketType> resolveTypes, @Nullable String note, String defaultTitle ) {
-        User actor = userManager.getCurrentUser();
-        if ( actor == null ) {
-            // @PreAuthorize on the endpoint already gates anonymous callers — this is a defensive guard
-            // for the edge case where SecurityContext returns a non-User principal.
-            throw new BadRequestException( "No authenticated user resolved." );
-        }
-        if ( on ) {
-            // No-op if a matching open ticket already exists (prevents duplicate opens on idempotent
-            // re-flips). The shim's needsAttention/troubled read should already be false here, but the
-            // explicit guard keeps behaviour sane if the ticket layer is mid-state.
-            List<Ticket> existing = ticketService.findOpenForTarget( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId() );
-            for ( Ticket t : existing ) {
-                if ( t.getType() == openType ) {
-                    ticketService.syncCurationFlags( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId(), openType,
-                            false, note );
-                    return;
-                }
-            }
-            String title = ( note != null && !note.trim().isEmpty() ) ? note.trim() : defaultTitle;
-            ticketService.openTicket( actor, openType, title,
-                    Collections.singleton( TicketTarget.Factory.newInstance(
-                            TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId() ) ) );
-        } else {
-            for ( Ticket t : ticketService.findOpenForTarget( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId() ) ) {
-                if ( resolveTypes.contains( t.getType() ) && t.getState() != TicketState.RESOLVED
-                        && t.getState() != TicketState.CANCELLED ) {
-                    ticketService.transition( t, TicketState.RESOLVED, actor, note );
-                }
-            }
-            ticketService.syncCurationFlags( TicketTargetType.EXPRESSION_EXPERIMENT, ee.getId(), openType,
-                    true, note );
-        }
     }
 
     /**

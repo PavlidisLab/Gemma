@@ -357,13 +357,10 @@ public interface TicketService extends BaseService<Ticket> {
      * <p>
      * No ticket changes {@code troubled}; see {@link #setTroubled}.
      *
-     * @param type                 the type of ticket that changed
-     * @param clearRaisedByFailure also clear a {@code needsAttention} raised by a failed analysis; for a
-     *                             curator who asks for the flag to be cleared
-     * @param note                 recorded on the audit event
+     * @param type the type of ticket that changed
+     * @param note recorded on the audit event
      */
-    void syncCurationFlags( TicketTargetType targetType, Long targetId, TicketType type,
-            boolean clearRaisedByFailure, @Nullable String note );
+    void syncCurationFlags( TicketTargetType targetType, Long targetId, TicketType type, @Nullable String note );
 
     /**
      * Set or clear a target's {@code troubled} flag, which marks data with a problem that may not be resolvable and
@@ -373,4 +370,13 @@ public interface TicketService extends BaseService<Ticket> {
      * @param note recorded on the audit event
      */
     void setTroubled( TicketTargetType targetType, Long targetId, boolean troubled, @Nullable String note );
+
+    /**
+     * Set or clear a target's {@code needsAttention} flag directly, whatever its tickets say; a later ticket change
+     * makes the flag agree with the tickets again. Does nothing if the flag already reads that way, or if the
+     * target carries no curation details or does not exist.
+     *
+     * @param note recorded on the audit event
+     */
+    void setNeedsAttention( TicketTargetType targetType, Long targetId, boolean needsAttention, @Nullable String note );
 }

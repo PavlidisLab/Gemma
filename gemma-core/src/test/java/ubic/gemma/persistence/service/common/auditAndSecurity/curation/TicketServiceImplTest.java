@@ -178,8 +178,8 @@ public class TicketServiceImplTest {
     }
 
     @SuppressWarnings("deprecation")
-    private void sync( TicketType type, boolean clearRaisedByFailure ) {
-        service.syncCurationFlags( TicketTargetType.EXPRESSION_EXPERIMENT, 100L, type, clearRaisedByFailure, "why" );
+    private void sync( TicketType type ) {
+        service.syncCurationFlags( TicketTargetType.EXPRESSION_EXPERIMENT, 100L, type, "why" );
     }
 
     @Test
@@ -199,7 +199,7 @@ public class TicketServiceImplTest {
         stubExperiment( true, true );
         stubOpenTickets();
 
-        sync( TicketType.QUALITY_REVIEW, false );
+        sync( TicketType.QUALITY_REVIEW );
 
         verify( auditTrailService, never() ).addUpdateEvent( any( Auditable.class ), eq( NotTroubledStatusFlagEvent.class ), eq( "why" ) );
         verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( DoesNotNeedAttentionEvent.class ), eq( "why" ) );
@@ -222,29 +222,30 @@ public class TicketServiceImplTest {
         stubExperiment( true, true );
         stubOpenTickets( TicketType.QUALITY_REVIEW );
 
-        sync( TicketType.QUALITY_REVIEW, false );
+        sync( TicketType.QUALITY_REVIEW );
 
         verifyNoInteractions( auditTrailService );
     }
 
     @Test
     @SuppressWarnings("deprecation")
-    public void sync_failedAnalysisFlag_isClearedOnlyOnRequest() {
+    public void sync_failedAnalysisFlag_isClearedOnlyByAnExplicitRequest() {
         CurationDetails details = stubExperiment( false, true );
         details.setLastNeedsAttentionEvent( AuditEvent.Factory.newInstance( new java.util.Date(), AuditAction.UPDATE,
                 null, null, null, new FailedPCAAnalysisEvent() ) );
         stubOpenTickets();
 
-        sync( TicketType.GENERIC, false );
+        sync( TicketType.GENERIC );
         verifyNoInteractions( auditTrailService );
 
-        sync( TicketType.GENERIC, true );
+        // an explicit request does clear it
+        service.setNeedsAttention( TicketTargetType.EXPRESSION_EXPERIMENT, 100L, false, "why" );
         verify( auditTrailService ).addUpdateEvent( any( Auditable.class ), eq( DoesNotNeedAttentionEvent.class ), eq( "why" ) );
     }
 
     @Test
     public void sync_otherTicketTypes_leaveTheFlagsAlone() {
-        sync( TicketType.CURATION, true );
+        sync( TicketType.CURATION );
 
         verifyNoInteractions( auditTrailService, expressionExperimentDao );
     }

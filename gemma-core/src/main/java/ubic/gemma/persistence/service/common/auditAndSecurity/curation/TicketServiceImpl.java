@@ -410,21 +410,20 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
         Ticket saved = ticketDao.save( attached );
         // Same reuse rationale as addTarget: no new AuditEventType, which Gemma 1.0 would not know.
         auditTrailService.addUpdateEvent( saved, TicketMetadataChangedEvent.class, summary );
-        syncCurationFlags( targetType, targetId, saved.getType(), false, null );
+        syncCurationFlags( targetType, targetId, saved.getType(), null );
         return removedStatus;
     }
 
     private void syncCurationFlags( Ticket ticket, Collection<TicketTarget> targets, @Nullable String note ) {
         for ( TicketTarget target : targets ) {
-            syncCurationFlags( target.getTargetType(), target.getTargetId(), ticket.getType(), false, note );
+            syncCurationFlags( target.getTargetType(), target.getTargetId(), ticket.getType(), note );
         }
     }
 
     @Override
     @Transactional
     @SuppressWarnings("deprecation") // the CurationDetails events are the only thing that writes the flags
-    public void syncCurationFlags( TicketTargetType targetType, Long targetId, TicketType type,
-            boolean clearRaisedByFailure, @Nullable String note ) {
+    public void syncCurationFlags( TicketTargetType targetType, Long targetId, TicketType type, @Nullable String note ) {
         if ( !NEEDS_ATTENTION_TYPES.contains( type ) ) {
             return;
         }
@@ -438,8 +437,7 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
         boolean needsAttention = open.stream().anyMatch( t -> NEEDS_ATTENTION_TYPES.contains( t.getType() ) );
         if ( needsAttention && !details.getNeedsAttention() ) {
             auditTrailService.addUpdateEvent( ( Auditable ) curatable, NeedsAttentionEvent.class, note );
-        } else if ( !needsAttention && details.getNeedsAttention()
-                && ( clearRaisedByFailure || !raisedByFailure( details ) ) ) {
+        } else if ( !needsAttention && details.getNeedsAttention() && !raisedByFailure( details ) ) {
             auditTrailService.addUpdateEvent( ( Auditable ) curatable, DoesNotNeedAttentionEvent.class, note );
         }
     }
@@ -455,6 +453,19 @@ public class TicketServiceImpl extends AbstractService<Ticket> implements Ticket
         }
         auditTrailService.addUpdateEvent( ( Auditable ) curatable,
                 troubled ? TroubledStatusFlagEvent.class : NotTroubledStatusFlagEvent.class, note );
+    }
+
+    @Override
+    @Transactional
+    @SuppressWarnings("deprecation") // the CurationDetails events are the only thing that writes the flags
+    public void setNeedsAttention( TicketTargetType targetType, Long targetId, boolean needsAttention,
+            @Nullable String note ) {
+        Curatable curatable = loadCuratable( targetType, targetId );
+        if ( curatable == null || curatable.getCurationDetails().getNeedsAttention() == needsAttention ) {
+            return;
+        }
+        auditTrailService.addUpdateEvent( ( Auditable ) curatable,
+                needsAttention ? NeedsAttentionEvent.class : DoesNotNeedAttentionEvent.class, note );
     }
 
     /** The target if it exists and carries curation details; a ticket may name one that no longer exists. */
